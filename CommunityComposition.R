@@ -7,20 +7,595 @@ library(writexl)
 
 rm(list=ls())
 
+set.seed(123)
+
 #Step 2. Load raw data and divide into metadata and species matrix
-df <- read.csv ("Clean_Data.csv", sep = ";")
+df <- read_csv2("Clean_Data.csv")
 
 metadata <- df %>%
   select(-contains("postfire"))
 
 metadata <- metadata[,1:20]
 
+sp_mat <- df |> 
+  select(matches("_postfire_cover$"))
+
+TRY_Traits <- read.csv("TRY_Clean.csv", sep = ";")
+
+Perc_Data <- read.csv("site_climatological_percipitation_WorldClim_v2.csv",
+                      sep = ";")
+
+Temp_Data <- read.csv("site_climatological_temperature_WorldClim_v2.csv",
+                      sep = ";")
+
+metadata_Temp <- metadata %>%
+  left_join(Temp_Data, by = "Title")
+
+metadata_clean <- metadata_Temp %>%
+  left_join(Perc_Data, by = "Title")
+
+metadata_clean <- metadata_clean %>%
+  mutate(
+    YSF_interval = case_when(
+      Years_since_fire <= 1 ~ "1",
+      Years_since_fire <= 2 ~ "2",
+      Years_since_fire <= 3 ~ "3",
+      Years_since_fire <= 4 ~ "4",
+      Years_since_fire <= 5 ~ "5",
+      Years_since_fire <= 7 ~ "6",
+      Years_since_fire <= 9 ~ "7",
+      Years_since_fire <= 22 ~ "8"
+    )
+  )
+
+table(metadata_clean$YSF_interval, useNA = "ifany")
+
+
+metadata_clean$YSF_interval <- factor(
+  metadata_clean$YSF_interval,
+  levels = c("1", "2", "3", "4", "5", "6", "7", "8"),
+  ordered = TRUE
+)
+
+metadata_clean <- metadata_clean %>%
+  mutate(across(c("Continent", "Fire_Int_Groups"), as.factor))
+
+#Standardize temp and percipitation
+metadata_clean$Temp_sc <- as.numeric(scale(metadata_clean$Avg_Temp, center = TRUE, scale = TRUE))
+metadata_clean$Per_sc <- as.numeric(scale(metadata_clean$AvgPer, center = TRUE, scale = TRUE))
+metadata_clean$SWI_sc <- as.numeric(scale(metadata_clean$SWI, center = TRUE, scale = TRUE))
+
+#Check collinearity of continuous variables
+pond_corr <- metadata_clean %>% 
+  select(SWI, Avg_Temp, AvgPer, Latitude) %>%
+  cor(use = "pairwise.complete.obs")  # Avoids NA issues
+
+# Plot the correlation matrix
+ggcorrplot(pond_corr, lab = TRUE, type = "lower", hc.order = TRUE)
+
+#They are all highly correlated--use only Avg_Temp in model
+
+
+#Create NMDS
+sp_mat <- data.frame(lapply(sp_mat, as.numeric))
+sp_mat[is.na(sp_mat)] <- 0
+
+NMDS_mat <- metaMDS(sp_mat, distance = "bray", k = 2, trymax = 100)
+
+NMDS_mat <- metaMDS(sp_mat, distance = "bray", k = 2, trymax = 100,
+                     previous.best = NMDS_mat)
+
+#extract the site scores
+datascores = as.data.frame(scores(NMDS_mat)$sites)  
+
+#add metadata
+datascores$Fire_Int_Groups = metadata_clean$Fire_Int_Groups
+datascores$YSF_interval = metadata_clean$YSF_interval
+datascores$Temp_sc = metadata_clean$Temp_sc
+datascores$Continent = metadata_clean$Continent
+
+datascores$Fire_Int_Groups <- factor(
+  datascores$Fire_Int_Groups,
+  levels = c("High", "Medium", "Low")
+)
+
+#Add arrows across time
+ysf_paths <- datascores %>%
+  group_by(Continent, Fire_Int_Groups, YSF_interval) %>%
+  summarise(
+    NMDS1 = mean(NMDS1, na.rm = TRUE),
+    NMDS2 = mean(NMDS2, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Continent, Fire_Int_Groups, YSF_interval)
+
+#Add environmental arrows
+ysf_direction <- ysf_paths %>%
+  group_by(Continent, Fire_Int_Groups) %>%
+  summarise(
+    xstart = NMDS1[which.min(YSF_interval)],
+    ystart = NMDS2[which.min(YSF_interval)],
+    xend   = NMDS1[which.max(YSF_interval)],
+    yend   = NMDS2[which.max(YSF_interval)],
+    .groups = "drop"
+  )
+
+
+
+NMDS_plot <- ggplot(
+  datascores,
+  aes(x = NMDS1, y = NMDS2, color = Fire_Int_Groups,
+      shape = Continent)
+) +
+  geom_point(size = 2) +
+  theme_bw() +
+  scale_color_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  scale_fill_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  geom_segment(
+    data = ysf_direction,
+    aes(x = xstart, y = ystart,
+        xend = xend, yend = yend,
+        colour = Fire_Int_Groups,
+        linetype = Continent),
+    arrow = arrow(length = unit(0.25,"cm")),
+    linewidth = 1.2
+  ) +
+  labs(color = "Fire intensity") +
+  theme(
+    plot.title = element_text(size = 20, hjust = 0.5),
+    axis.title = element_text(size = 20),
+    axis.text = element_text(size = 16),
+    strip.text = element_text(size = 18),
+    axis.title.x = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.text = element_text(size = 16),
+    legend.title = element_text(size = 18)
+  ) +
+  annotate(
+    "text",
+    x = max(datascores$NMDS1),
+    y = min(datascores$NMDS2),
+    label = paste("Stress =", round(NMDS_mat$stress, 3)),
+    hjust = 1.1, vjust = 0.1, size = 5
+  ) +
+  theme(legend.position = "none")
+
+NMDS_plot
+
+#Repeat for each plant group
+
+tree <- rowSums(
+  sp_mat[, c(
+    "Dominant_tree_1_postfire_cover", "Dominant_tree_2_postfire_cover",
+    "Dominant_tree_3_postfire_cover", "Dominant_tree_4_postfire_cover",
+    "Dominant_shrub_1_postfire_cover", "Dominant_shrub_2_postfire_cover",
+    "Dominant_shrub_3_postfire_cover"
+  )],
+  na.rm = TRUE
+) > 0
+
+sp_tree <- sp_mat[tree, c(
+  "Dominant_tree_1_postfire_cover", "Dominant_tree_2_postfire_cover",
+  "Dominant_tree_3_postfire_cover", "Dominant_tree_4_postfire_cover",
+  "Dominant_shrub_1_postfire_cover", "Dominant_shrub_2_postfire_cover",
+  "Dominant_shrub_3_postfire_cover"
+)]
+
+metadata_tree <- metadata_clean[tree, ]
+
+NMDS_tree <- metaMDS(sp_tree, distance = "bray", k = 2, trymax = 100)
+
+NMDS_tree <- metaMDS(sp_tree, distance = "bray", k = 2, trymax = 100,
+                       previous.best = NMDS_tree)
+
+#extract the site scores
+datascores_tree = as.data.frame(scores(NMDS_tree)$sites)  
+
+#add metadata
+
+datascores_tree$Fire_Int_Groups = metadata_tree$Fire_Int_Groups
+datascores_tree$YSF_interval = metadata_tree$YSF_interval
+datascores_tree$Temp_sc = metadata_tree$Temp_sc
+datascores_tree$Continent = metadata_tree$Continent
+
+datascores_tree$Fire_Int_Groups <- factor(
+  datascores_tree$Fire_Int_Groups,
+  levels = c("High", "Medium", "Low")
+)
+
+#Add arrows across time
+ysf_paths_tree <- datascores_tree %>%
+  group_by(Continent, Fire_Int_Groups, YSF_interval) %>%
+  summarise(
+    NMDS1 = mean(NMDS1, na.rm = TRUE),
+    NMDS2 = mean(NMDS2, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Continent, Fire_Int_Groups, YSF_interval)
+
+#Add environmental arrows
+ysf_direction_tree <- ysf_paths_tree %>%
+  group_by(Continent, Fire_Int_Groups) %>%
+  summarise(
+    xstart = NMDS1[which.min(YSF_interval)],
+    ystart = NMDS2[which.min(YSF_interval)],
+    xend   = NMDS1[which.max(YSF_interval)],
+    yend   = NMDS2[which.max(YSF_interval)],
+    .groups = "drop"
+  )
+
+
+
+NMDS_tree_p <- ggplot(
+  datascores_tree,
+  aes(x = NMDS1, y = NMDS2, color = Fire_Int_Groups,
+      shape = Continent)
+) +
+  geom_point(size = 2) +
+  theme_bw() +
+  scale_color_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  scale_fill_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  geom_segment(
+    data = ysf_direction_tree,
+    aes(x = xstart, y = ystart,
+        xend = xend, yend = yend,
+        colour = Fire_Int_Groups,
+        linetype = Continent),
+    arrow = arrow(length = unit(0.25,"cm")),
+    linewidth = 1.2
+  ) +
+  labs(color = "Fire intensity") +
+  theme(
+    plot.title = element_text(size = 20, hjust = 0.5),
+    axis.title = element_text(size = 20),
+    axis.text = element_text(size = 16),
+    strip.text = element_text(size = 18),
+    axis.title.x = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.text = element_text(size = 16),
+    legend.title = element_text(size = 18)
+  ) +
+  annotate(
+    "text",
+    x = max(datascores$NMDS1),
+    y = min(datascores$NMDS2),
+    label = paste("Stress =", round(NMDS_tree$stress, 3)),
+    hjust = 1.1, vjust = 0.1, size = 5
+  )
+
+NMDS_tree_p
+
+ground <- rowSums(
+  sp_mat[, c(
+    "Dominant_dwarfshrub_1_postfire_cover", "Dominant_dwarfshrub_2_postfire_cover",
+    "Dominant_dwarfshrub_3_postfire_cover", "Dominant_herb_1_postfire_cover",
+    "Dominant_herb_2_postfire_cover", "Dominant_herb_3_postfire_cover",
+    "Dominant_graminoid_1_postfire_cover", "Dominant_graminoid_2_postfire_cover",
+    "Dominant_graminoid_3_postfire_cover"
+  )],
+  na.rm = TRUE
+) > 0
+
+sp_ground <- sp_mat[ground, c(
+  "Dominant_dwarfshrub_1_postfire_cover", "Dominant_dwarfshrub_2_postfire_cover",
+  "Dominant_dwarfshrub_3_postfire_cover", "Dominant_herb_1_postfire_cover",
+  "Dominant_herb_2_postfire_cover", "Dominant_herb_3_postfire_cover",
+  "Dominant_graminoid_1_postfire_cover", "Dominant_graminoid_2_postfire_cover",
+  "Dominant_graminoid_3_postfire_cover"
+)]
+
+metadata_ground <- metadata_clean[ground, ]
+
+NMDS_ground <- metaMDS(sp_ground, distance = "bray", k = 2, trymax = 100)
+
+NMDS_ground <- metaMDS(sp_ground, distance = "bray", k = 2, trymax = 100,
+                     previous.best = NMDS_ground)
+
+#extract the site scores
+datascores_ground = as.data.frame(scores(NMDS_ground)$sites)  
+
+#add metadata
+
+datascores_ground$Fire_Int_Groups = metadata_ground$Fire_Int_Groups
+datascores_ground$YSF_interval = metadata_ground$YSF_interval
+datascores_ground$Temp_sc = metadata_ground$Temp_sc
+datascores_ground$Continent = metadata_ground$Continent
+
+datascores_ground$Fire_Int_Groups <- factor(
+  datascores_ground$Fire_Int_Groups,
+  levels = c("High", "Medium", "Low")
+)
+
+#Add arrows across time
+ysf_paths_ground <- datascores_ground %>%
+  group_by(Continent, Fire_Int_Groups, YSF_interval) %>%
+  summarise(
+    NMDS1 = mean(NMDS1, na.rm = TRUE),
+    NMDS2 = mean(NMDS2, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Continent, Fire_Int_Groups, YSF_interval)
+
+#Add environmental arrows
+ysf_direction_ground <- ysf_paths_ground %>%
+  group_by(Continent, Fire_Int_Groups) %>%
+  summarise(
+    xstart = NMDS1[which.min(YSF_interval)],
+    ystart = NMDS2[which.min(YSF_interval)],
+    xend   = NMDS1[which.max(YSF_interval)],
+    yend   = NMDS2[which.max(YSF_interval)],
+    .groups = "drop"
+  )
+
+
+
+NMDS_ground_p <- ggplot(
+  datascores_ground,
+  aes(x = NMDS1, y = NMDS2, color = Fire_Int_Groups,
+      shape = Continent)
+) +
+  geom_point(size = 2) +
+  theme_bw() +
+  scale_color_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  scale_fill_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  geom_segment(
+    data = ysf_direction_ground,
+    aes(x = xstart, y = ystart,
+        xend = xend, yend = yend,
+        colour = Fire_Int_Groups,
+        linetype = Continent),
+    arrow = arrow(length = unit(0.25,"cm")),
+    linewidth = 1.2
+  ) +
+  labs(color = "Fire intensity") +
+  theme(
+    plot.title = element_text(size = 20, hjust = 0.5),
+    axis.title = element_text(size = 20),
+    axis.text = element_text(size = 16),
+    strip.text = element_text(size = 18),
+    axis.title.x = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.text = element_text(size = 16),
+    legend.title = element_text(size = 18)
+  ) +
+  annotate(
+    "text",
+    x = max(datascores$NMDS1),
+    y = min(datascores$NMDS2),
+    label = paste("Stress =", round(NMDS_ground$stress, 3)),
+    hjust = 1.1, vjust = 0.1, size = 5
+  ) +
+  theme(
+    legend.position = "none"
+  )
+
+NMDS_ground_p
+
+mosses <- rowSums(
+  sp_mat[, c(
+    "Dominant_bryophyte_1_postfire_cover",
+    "Dominant_bryophyte_2_postfire_cover",
+    "Dominant_bryophyte_3_postfire_cover"
+  )],
+  na.rm = TRUE
+) > 0
+
+sp_moss <- sp_mat[mosses, c(
+  "Dominant_bryophyte_1_postfire_cover",
+  "Dominant_bryophyte_2_postfire_cover",
+  "Dominant_bryophyte_3_postfire_cover"
+)]
+
+metadata_moss <- metadata_clean[mosses, ]
+
+NMDS_moss <- metaMDS(sp_moss, distance = "bray", k = 2, trymax = 100)
+
+NMDS_moss <- metaMDS(sp_moss, distance = "bray", k = 2, trymax = 100,
+                    previous.best = NMDS_moss)
+
+#extract the site scores
+datascores_moss = as.data.frame(scores(NMDS_moss)$sites)  
+
+#add metadata
+
+datascores_moss$Fire_Int_Groups = metadata_moss$Fire_Int_Groups
+datascores_moss$YSF_interval = metadata_moss$YSF_interval
+datascores_moss$Temp_sc = metadata_moss$Temp_sc
+datascores_moss$Continent = metadata_moss$Continent
+
+datascores_moss$Fire_Int_Groups <- factor(
+  datascores_moss$Fire_Int_Groups,
+  levels = c("High", "Medium", "Low")
+)
+
+#Add arrows across time
+ysf_paths_moss <- datascores_moss %>%
+  group_by(Continent, Fire_Int_Groups, YSF_interval) %>%
+  summarise(
+    NMDS1 = mean(NMDS1, na.rm = TRUE),
+    NMDS2 = mean(NMDS2, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Continent, Fire_Int_Groups, YSF_interval)
+
+#Add environmental arrows
+ysf_direction_moss <- ysf_paths_moss %>%
+  group_by(Continent, Fire_Int_Groups) %>%
+  summarise(
+    xstart = NMDS1[which.min(YSF_interval)],
+    ystart = NMDS2[which.min(YSF_interval)],
+    xend   = NMDS1[which.max(YSF_interval)],
+    yend   = NMDS2[which.max(YSF_interval)],
+    .groups = "drop"
+  )
+
+
+
+NMDS_moss_p <- ggplot(
+  datascores_moss,
+  aes(x = NMDS1, y = NMDS2, color = Fire_Int_Groups,
+      shape = Continent)
+) +
+  geom_point(size = 2) +
+  theme_bw() +
+  scale_color_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  scale_fill_manual(
+    values = c("firebrick", "goldenrod", "cornflowerblue")
+  ) +
+  geom_segment(
+    data = ysf_direction_moss,
+    aes(x = xstart, y = ystart,
+        xend = xend, yend = yend,
+        colour = Fire_Int_Groups,
+        linetype = Continent),
+    arrow = arrow(length = unit(0.25,"cm")),
+    linewidth = 1.2
+  ) +
+  labs(color = "Fire intensity") +
+  theme(
+    plot.title = element_text(size = 20, hjust = 0.5),
+    axis.title = element_text(size = 20),
+    axis.text = element_text(size = 16),
+    strip.text = element_text(size = 18),
+    axis.title.x = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.text = element_text(size = 16),
+    legend.title = element_text(size = 18)
+  ) +
+  annotate(
+    "text",
+    x = max(datascores$NMDS1),
+    y = min(datascores$NMDS2),
+    label = paste("Stress =", round(NMDS_moss$stress, 3)),
+    hjust = 1.1, vjust = 0.1, size = 5
+  )
+
+NMDS_moss_p
+
+NMDS_plots <- (NMDS_plot | NMDS_tree_p) /
+  (NMDS_ground_p | NMDS_moss_p)
+
+NMDS_plots
+
+ggsave(NMDS_plots, filename = "NMDS_plots_exp.png",
+       dpi = 300, height = 8.5, width = 14)
+ggsave(NMDS_plot, filename = "NMDS_full_exp.png",
+       dpi = 300, height = 6, width = 6)
+
+
+###Fit permanova model
+
+##Permanova with StudyID as a random factor
+permutations <- with(metadata_clean, how(nperm=999, blocks = StudyID))
+
+#Calculate distance matrix
+dist_mat <- vegdist(sp_mat, method = "bray")
+
+#Run
+Permanova_out <- adonis2(dist_mat ~
+                            Fire_Int_Groups*Years_since_fire *
+                            Continent +
+                            Temp_sc,
+                          data=metadata_clean,
+                          permutations=permutations, 
+                         method="bray",
+                         by = "margin")
+
+Permanova_out
+
+
+
+#RDA
+
+mod <- dbrda(
+  vegdist(sp_mat, method = "bray") ~
+    YSF_interval * Fire_Int_Groups * Continent + Temp_sc,
+  data = metadata_clean
+)
+
+anova(mod)
+anova(mod, by = "terms")
+
+
+
+
+
+
+
+
+
+Tree_cols <- setdiff(names(Tree_matrix), c("RowID", "StudyID"))
+
+Tree_filter <- Tree_matrix[
+  rowSums(Tree_matrix[, Tree_cols] != 0, na.rm = TRUE) > 0,
+]
+
+metadata_tree <- Tree_filter %>%
+  left_join(metadata_clean, "RowID")
+
+Tree_info <- Tree_filter %>%
+  select(c(StudyID, RowID))
+
+Tree_clean <- Tree_filter %>%
+  select(- c(StudyID, RowID))
+
+##Permanova with StudyID as a random factor
+permutations <- with(metadata_clean, how(nperm=999, blocks = StudyID))
+
+#Calculate distance matrix
+dist_mat <- vegdist(Tree_clean, method = "bray")
+
+###Fit permanova model
+Permanova_tree <- adonis2(dist_tree ~
+                            Fire_Int_Groups*Years_since_fire +
+                            Years_since_fire * Continent +
+                            Temp_sc +
+                            Per_sc,
+                          data=metadata_tree,
+                          permutations=permutations, method="bray")
+
+Permanova_tree
+
+anova(betadisper(dist_tree, metadata_tree$Fire_Int_Groups))
+anova(betadisper(dist_tree, metadata_tree$Continent))
+
+Permanova_tree_out <- as.data.frame(Permanova_tree)
+Permanova_tree_out$Term <- rownames(Permanova_tree_out)
+rownames(Permanova_tree_out) <- NULL
+
+
+
+
+
+
+
+
+
+
 species_raw <- df %>%
   select(StudyID, RowID, Continent, contains("postfire")) %>%
-  select(
+select(
     StudyID, RowID, Continent,
     matches("_postfire$|_postfire_cover$")
-  )
+  )  
 
 
 species_names <- species_raw %>%
@@ -52,6 +627,12 @@ species_long <- species_long %>%
 
 #Drop zeros
 species_long <- subset(species_long, !species == 0)
+
+
+
+
+
+
 
 #Add all metadata together
 TRY_Traits <- read.csv("TRY_Clean.csv", sep = ";")
@@ -97,14 +678,26 @@ metadata_clean <- metadata_clean %>%
 #Standardize temp and percipitation
 metadata_clean$Temp_sc <- as.numeric(scale(metadata_clean$Avg_Temp, center = TRUE, scale = TRUE))
 metadata_clean$Per_sc <- as.numeric(scale(metadata_clean$AvgPer, center = TRUE, scale = TRUE))
+metadata_clean$SWI_sc <- as.numeric(scale(metadata_clean$SWI, center = TRUE, scale = TRUE))
 
 #Check collinearity of continuous variables
 pond_corr <- metadata_clean %>% 
-  select(SWI, Temp_sc, Per_sc, Latitude) %>%
+  select(SWI, Avg_Temp, AvgPer, Latitude) %>%
   cor(use = "pairwise.complete.obs")  # Avoids NA issues
 
 # Plot the correlation matrix
 ggcorrplot(pond_corr, lab = TRUE, type = "lower", hc.order = TRUE)
+
+#Remove species names and add placeholder names instead
+
+
+
+
+
+
+
+
+
 
 
 #Split dataset into trees/shrubs, groundlayer plants, and mosses

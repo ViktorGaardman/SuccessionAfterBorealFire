@@ -88,7 +88,7 @@ StudyPlot <- ggplot(df_studies, aes(x = Years_since_fire,
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
     plot.title = element_text(size = 18, hjust = 0.5),
-    strip.text = element_text(size = 16),
+    strip.text = element_blank(),
     strip.background = element_rect(fill = "white", colour = "NA")
   )
 
@@ -146,7 +146,7 @@ SizePlot <- ggplot(df_sizes, aes(x = Years_since_fire,
 
 SizePlot
 
-IndSizePlot <- ggplot(df_sizes2, aes(x = Years_since_fire,
+IndSizePlot <- ggplot(df_sizes, aes(x = Years_since_fire,
                                  y = log10(studysize))) +
   geom_jitter(aes(color = Fire_Int_Groups), size = 2.5, 
              height = 0.15, width = 0) +
@@ -177,18 +177,17 @@ IndSizePlot <- ggplot(df_sizes2, aes(x = Years_since_fire,
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
     plot.title = element_text(size = 18, hjust = 0.5),
-    strip.text = element_text(size = 16),
+    strip.text = element_blank(),
     strip.background = element_rect(fill = "white", colour = "NA")
   )
 
 IndSizePlot
 
 
-
-Figure1Plots <- StudyPlot / DataPlot / SizePlot / IndSizePlot
+Figure1Plots <- DataPlot /StudyPlot / IndSizePlot
 Figure1Plots
 ggsave(Figure1Plots, filename = "Fig1.png",
-       dpi = 300, height = 12.62, width = 13)
+       dpi = 300, height = 8.45, width = 13)
 
 #####################################
 
@@ -1882,4 +1881,123 @@ ggsave(plot=combinedplot_tree, filename = "coverplots_tree.png", dpi =300,
 ggplot(subset(df_long, PlantGroup == "herb"), aes(x = Years_since_fire, y = coverstd)) +
   geom_point(aes(color = StudyID)) +
   facet_grid(Continent ~Fire_Int_Groups)
-       
+
+#Species per continent and fire intensity       
+
+
+##Species richness plots
+
+#1. Remove all sp. species
+richness_df <- df_long %>%
+  filter(!grepl("_sp\\.$", species))
+
+#2. Group dataset by unique species entries
+richness_df2 <- richness_df %>%
+  group_by(Fire_Int_Groups, Continent, PlantGroup) %>%
+  summarize(
+    Sp_tot = n_distinct(species),
+    .groups = "drop"
+  )
+
+richness_df2$Fire_Int_Groups <- factor(
+  richness_df2$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+richness_df2$PlantGroup <- factor(
+  richness_df2$PlantGroup,
+  levels = c("tree", "shrub", "herb", "dwarfshrub",
+             "graminoid", "bryophyte")
+)
+
+richnessplot <- ggplot(richness_df2, 
+                     aes(x = Fire_Int_Groups, y = Sp_tot)) +
+  geom_col(aes(fill = Fire_Int_Groups)) +
+  labs(
+    x = "Years since fire",
+    y = "Species richness",
+    fill = "Fire intensity"
+  ) +
+  theme_bw() +
+  facet_grid(Continent ~ PlantGroup,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"),
+               PlantGroup = c(
+                 "bryophyte" = "Bryophytes",
+                 "dwarfshrub" = "Dwarfshrubs",
+                 "graminoid" = "Graminoids",
+                 "herb" = "Herbs",
+                 "shrub" = "Shrubs",
+                 "tree" = "Trees"
+               ))) +
+  scale_fill_manual(values=c("cornflowerblue", "goldenrod", "firebrick"))+
+  theme(legend.position="right",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text.y = element_text(size = 14),
+        axis.text.x = element_blank(),
+        strip.text.x = element_text(size = 16),
+        strip.text.y = element_text(size = 16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+richnessplot
+
+ggsave(richnessplot, filename = "Richnessplots.TIFF",
+       dpi = 450, height=8.45, width=13)
+
+#Species lists
+
+totals <- df_long %>%
+  group_by(Fire_Int_Groups, Continent, PlantGroup) %>%
+  summarise(total_rows = n_distinct(RowID), .groups = "drop")
+
+richness_list <- df_long %>%
+  group_by(Fire_Int_Groups, Continent, PlantGroup, species) %>%
+  summarise(n_species = n(), .groups = "drop") %>%
+  left_join(totals,
+            by = c("Fire_Int_Groups", "Continent", "PlantGroup")) %>%
+  mutate(frequency = n_species / total_rows) %>%
+  arrange(Fire_Int_Groups, Continent, PlantGroup, desc(frequency))
+
+writexl::write_xlsx(richness_list, "richness_list.xlsx")  
+
+subset(df_long, Continent == "Eurasia") %>%
+  filter(PlantGroup == "dwarfshrub") %>%
+  summarise(n_unique_RowID = n_distinct(RowID))
+
+
+#Summary stuff
+df_summary <- df_long %>%
+  mutate(
+    fire_bin = case_when(
+      Years_since_fire >= 1 & Years_since_fire <= 5  ~ "1-5",
+      Years_since_fire >= 6 & Years_since_fire <= 10 ~ "6-10",
+      Years_since_fire > 10                          ~ "10+",
+      TRUE ~ NA_character_
+    )
+  )
+df_percent <- df_summary %>%
+  filter(!is.na(fire_bin)) %>%
+  group_by(Continent, fire_bin) %>%
+  summarise(
+    n_rowID   = n_distinct(RowID),
+    n_studyID = n_distinct(StudyID),
+    .groups = "drop"
+  ) %>%
+  ungroup()
+range(df_long$studysize)
+quantile(df_long$studysize, probs = c(0.05, 0.95), na.rm = TRUE)
+
+df_long$StudyID <- as.numeric(df_long$StudyID)
+range(df_long$StudyID)
+
+df_long$RowID <- as.numeric(df_long$RowID)
+range(df_long$RowID)

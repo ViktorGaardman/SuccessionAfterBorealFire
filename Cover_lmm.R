@@ -1,14 +1,10 @@
 #Step 1. Load packages
 library(tidyverse)
 library(car)
-#library(ggeffects)
 library(glmmTMB)
-library(DHARMa)
 library(patchwork)
-#library(mgcv)
 library(emmeans)
 library(splines)
-library(lme4)
 
 rm(list=ls())
 
@@ -142,21 +138,18 @@ herb_mod <- glmmTMB(log(Total_cov) ~
                  dispformula = ~ Continent)  
 
 herb_mod2 <- glmmTMB(log(Total_cov) ~
-                      Years_since_fire * Continent +
-                      Years_since_fire * Fire_Int_Groups +
-                      Continent * Fire_Int_Groups +
-                       SWI_sc +
+                      Years_since_fire * Continent * Fire_Int_Groups +
                       (1 | StudyID),
                     weights = area_sc,
                     data = herb_df,
-                    dispformula = ~ Continent)    
+                    dispformula = ~ Continent + Fire_Int_Groups)    
 
 AIC_vals <- AIC(herb_mod, herb_mod2)
 AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
 AIC_vals
 
 sum <- summary(herb_mod)
-anova <- Anova(herb_mod, type = 'III')
+Anova(herb_mod, type = 'III')
 
 
 
@@ -823,7 +816,7 @@ totalcoverplot <- (predtreeplot_NA|predtreeplot_EU|predshrubplot)/
 
 totalcoverplot
 
-ggsave(totalcoverplot, filename = "TotalCover.png", 
+ggsave(totalcoverplot, filename = "TotalCover_lmm.png", 
        dpi = 450, height = 10.52, width =13)
 
 
@@ -1623,3 +1616,144 @@ ggsave(NAtreeplots, filename = "NATree.TIFF",
        dpi = 300, height = 10.56, width = 13)
 ggsave(NAshrubplots, filename = "NAShrub.TIFF",
        dpi = 300, height = 10.56, width = 13)
+
+
+
+##Species richness plots
+
+#1. Remove all sp. species
+richness_df <- df_long %>%
+  filter(!grepl("_sp\\.$", species))
+
+#2. Group dataset by unique species entries
+richness_df2 <- richness_df %>%
+  group_by(Fire_Int_Groups, Continent, Years_since_fire, PlantGroup) %>%
+  summarize(
+    Sp_tot = n_distinct(species),
+    .groups = "drop"
+  )
+
+richness_df3 <- richness_df2 %>%
+  group_by(Years_since_fire, Continent, Fire_Int_Groups) %>%
+  mutate(
+    Layer = case_when(
+      PlantGroup %in% c("dwarfshrub", "herb", "graminoid") ~ "Ground_layer",
+      PlantGroup %in% c("tree", "shrub") ~ "Canopy_layer",
+      PlantGroup %in% "bryophyte" ~ "Bryophyte_layer"
+    )
+  )
+
+richness_df4 <- richness_df3 %>%
+  group_by(Fire_Int_Groups, Continent, Years_since_fire, Layer) %>%
+  summarize(
+    Sp_tot2 = sum(Sp_tot),
+    .groups = "drop"
+  )
+
+richness_df4$Fire_Int_Groups <- factor(
+  richness_df4$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+groundplot <- ggplot(subset(richness_df4, Layer == "Ground_layer"), 
+       aes(x = Years_since_fire, y = Sp_tot2)) +
+  geom_col(aes(fill = Fire_Int_Groups)) +
+  labs(
+    x = "Years since fire",
+    y = "Species richness",
+    color = "Fire intensity"
+  ) +
+  scale_x_continuous(limits = c(0,11), n.breaks = 7) +
+  theme_bw() +
+  facet_grid(Continent ~ Fire_Int_Groups,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  ggtitle("Ground layer plants")+
+  scale_fill_manual(values=c("cornflowerblue", "goldenrod", "firebrick"))+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text = element_text(size = 14),
+        strip.text.x = element_blank(),
+        strip.text.y = element_text(size = 16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+canopyplot <- ggplot(subset(richness_df4, Layer == "Canopy_layer"), 
+                     aes(x = Years_since_fire, y = Sp_tot2)) +
+  geom_col(aes(fill = Fire_Int_Groups)) +
+  labs(
+    x = "Years since fire",
+    y = "Species richness",
+    color = "Fire intensity"
+  ) +
+  scale_x_continuous(limits = c(0,11), n.breaks = 7) +
+  theme_bw() +
+  facet_grid(Continent ~ Fire_Int_Groups,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  ggtitle("Trees & shrubs")+
+  scale_fill_manual(values=c("cornflowerblue", "goldenrod", "firebrick"))+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+canopyplot
+
+bryoplot <- ggplot(subset(richness_df4, Layer == "Bryophyte_layer"), 
+                     aes(x = Years_since_fire, y = Sp_tot2)) +
+  geom_col(aes(fill = Fire_Int_Groups)) +
+  labs(
+    x = "Years since fire",
+    y = "Species richness",
+    color = "Fire intensity"
+  ) +
+  scale_x_continuous(limits = c(0,11), n.breaks = 7) +
+  theme_bw() +
+  facet_grid(Continent ~ Fire_Int_Groups,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  ggtitle("Bryophytes")+
+  scale_fill_manual(values=c("cornflowerblue", "goldenrod", "firebrick"))+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_text(size = 16),
+        axis.title.y = element_text(size = 16),
+        axis.text = element_text(size = 14),
+        strip.text.x = element_blank(),
+        strip.text.y = element_text(size = 16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+bryoplot
+
+richnessplots <- canopyplot/groundplot/bryoplot
+
+richnessplots
+
+ggsave(richnessplots, filename = "Richnessplots.TIFF",
+       dpi = 450, height=12.67, width=13)
