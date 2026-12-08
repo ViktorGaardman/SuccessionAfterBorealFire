@@ -10,31 +10,25 @@ rm(list=ls())
 set.seed(123)
 
 #Step 2. Load raw data and divide into metadata and species matrix
-df <- read_csv2("Clean_Data.csv")
-
-metadata <- df %>%
-  select(-contains("postfire"))
-
-metadata <- metadata[,1:20]
-
-sp_mat <- df |> 
-  select(matches("_postfire_cover$"))
-
-TRY_Traits <- read.csv("TRY_Clean.csv", sep = ";")
-
-Perc_Data <- read.csv("site_climatological_percipitation_WorldClim_v2.csv",
-                      sep = ";")
+df <- read.csv2("Clean_Data.csv", fileEncoding = "latin1")
 
 Temp_Data <- read.csv("site_climatological_temperature_WorldClim_v2.csv",
                       sep = ";")
 
-metadata_Temp <- metadata %>%
+df <- df %>%
   left_join(Temp_Data, by = "Title")
 
-metadata_clean <- metadata_Temp %>%
-  left_join(Perc_Data, by = "Title")
+df <- df |> 
+  filter(!is.na(Avg_Temp))
 
-metadata_clean <- metadata_clean %>%
+metadata <- df %>%
+  select(-contains("postfire")) %>%
+  select(-contains("Dominant"))
+  
+sp_mat <- df |> 
+  select(matches("_postfire_cover$"))
+
+metadata_clean <- metadata %>%
   mutate(
     YSF_interval = case_when(
       Years_since_fire <= 1 ~ "1",
@@ -62,16 +56,7 @@ metadata_clean <- metadata_clean %>%
 
 #Standardize temp and percipitation
 metadata_clean$Temp_sc <- as.numeric(scale(metadata_clean$Avg_Temp, center = TRUE, scale = TRUE))
-metadata_clean$Per_sc <- as.numeric(scale(metadata_clean$AvgPer, center = TRUE, scale = TRUE))
-metadata_clean$SWI_sc <- as.numeric(scale(metadata_clean$SWI, center = TRUE, scale = TRUE))
-
-#Check collinearity of continuous variables
-pond_corr <- metadata_clean %>% 
-  select(SWI, Avg_Temp, AvgPer, Latitude) %>%
-  cor(use = "pairwise.complete.obs")  # Avoids NA issues
-
-# Plot the correlation matrix
-ggcorrplot(pond_corr, lab = TRUE, type = "lower", hc.order = TRUE)
+metadata_clean$YSF_interval <- as.numeric(metadata_clean$YSF_interval)
 
 #They are all highly correlated--use only Avg_Temp in model
 
@@ -142,7 +127,8 @@ NMDS_plot <- ggplot(
         colour = Fire_Int_Groups,
         linetype = Continent),
     arrow = arrow(length = unit(0.25,"cm")),
-    linewidth = 1.2
+    linewidth = 1.2,
+    show.legend = FALSE
   ) +
   labs(color = "Fire intensity") +
   theme(
@@ -162,8 +148,7 @@ NMDS_plot <- ggplot(
     y = min(datascores$NMDS2),
     label = paste("Stress =", round(NMDS_mat$stress, 3)),
     hjust = 1.1, vjust = 0.1, size = 5
-  ) +
-  theme(legend.position = "none")
+  )
 
 NMDS_plot
 
@@ -511,9 +496,9 @@ dist_mat <- vegdist(sp_mat, method = "bray")
 
 #Run
 Permanova_out <- adonis2(dist_mat ~
-                            Fire_Int_Groups*Years_since_fire *
-                            Continent +
-                            Temp_sc,
+                            Fire_Int_Groups +
+                           YSF_interval +
+                            Continent,
                           data=metadata_clean,
                           permutations=permutations, 
                          method="bray",
@@ -521,20 +506,87 @@ Permanova_out <- adonis2(dist_mat ~
 
 Permanova_out
 
-
-
 #RDA
 
-mod <- dbrda(
-  vegdist(sp_mat, method = "bray") ~
-    YSF_interval * Fire_Int_Groups * Continent + Temp_sc,
+#1. Hellinger-transform the cover data
+sp_hel <- decostand(sp_mat, method = "hellinger")
+
+rda_mod <- rda(
+  sp_hel ~ 
+    as.numeric(YSF_interval) + 
+    Continent +
+    Fire_Int_Groups +
+    Avg_Temp,
   data = metadata_clean
 )
 
-anova(mod)
-anova(mod, by = "terms")
+anova(rda_mod)
+anova(rda_mod, by = "margin")
+anova(rda_mod, by = "axis")
+RsquareAdj(rda_mod)
 
+plot(rda_mod)
+scores(rda_mod, display = "bp", scaling = 2)
 
+site_scores <- scores(
+  rda_mod,
+  display = "sites",
+  scaling = 2
+)
+
+species_scores <- scores(
+  rda_mod,
+  display = "species",
+  scaling = 2
+)
+
+bp_scores <- scores(
+  rda_mod,
+  display = "bp",
+  scaling = 2
+)
+
+sites <- as.data.frame(site_scores)
+sites$Fire_Int_Groups <- metadata_clean$Fire_Int_Groups
+sites$Continent <- metadata_clean$Continent
+
+species <- as.data.frame(species_scores)
+species$Species <- rownames(species)
+
+env <- as.data.frame(bp_scores)
+env$Variable <- rownames(env)
+
+RDA_plot <- ggplot(
+  sites,
+  aes(RDA1, RDA2,
+      colour = Fire_Int_Groups,
+      shape = Continent)
+) +
+  geom_point(size = 3) +
+  geom_segment(
+    data = env,
+    aes(
+      x = 0,
+      y = 0,
+      xend = RDA1,
+      yend = RDA2
+    ),
+    inherit.aes = FALSE,
+    arrow = arrow(length = unit(0.2, "cm"))
+  ) +
+  geom_text(
+    data = env,
+    aes(
+      x = RDA1,
+      y = RDA2,
+      label = Variable
+    ),
+    inherit.aes = FALSE
+  ) +
+  theme_bw() 
+
+ggsave(RDA_plot, filename = "RDA_Temp_exp.png",
+       dpi = 300, height = 8, width = 10)
 
 
 
@@ -1362,7 +1414,8 @@ dominanceplot_Low_EU <- ggplot(subset(summed_top5_low, Continent.x == "Eurasia")
     panel.grid.minor = element_blank(),
     legend.text = element_text(size = 16),
     legend.title = element_text(size = 18)
-  ) 
+  ) +
+  
 
 dominanceplot_Low_EU
 
@@ -1509,3 +1562,28 @@ CompleteDominancePlot
 
 ggsave(plot = CompleteDominancePlot, filename = "dominancePlots.png",
        dpi = 300, width = 13, height = 15.78)
+
+
+
+TRY_Traits <- read.csv("TRY_Clean.csv", sep = ";")
+
+Perc_Data <- read.csv("site_climatological_percipitation_WorldClim_v2.csv",
+                      sep = ";")
+
+Temp_Data <- read.csv("site_climatological_temperature_WorldClim_v2.csv",
+                      sep = ";")
+
+metadata_Temp <- metadata %>%
+  left_join(Temp_Data, by = "Title")
+
+metadata_clean <- metadata_Temp %>%
+  left_join(Perc_Data, by = "Title")
+
+
+#Check collinearity of continuous variables
+pond_corr <- metadata_clean %>% 
+  select(SWI, Avg_Temp, AvgPer, Latitude) %>%
+  cor(use = "pairwise.complete.obs")  # Avoids NA issues
+
+# Plot the correlation matrix
+ggcorrplot(pond_corr, lab = TRUE, type = "lower", hc.order = TRUE)

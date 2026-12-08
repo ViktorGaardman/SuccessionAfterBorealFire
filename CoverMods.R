@@ -14,7 +14,7 @@ rm(list=ls())
 options(contrasts = c("contr.sum", "contr.poly"))
 
 #Step 2. Load raw data and divide into metadata and species matrix
-df <- read.csv ("Clean_Data.csv", sep = ";")
+df <- read.csv2("Clean_Data.csv", fileEncoding = "latin1")
 
 df$Fire_Int_Groups <- factor(
   df$Fire_Int_Groups,
@@ -287,6 +287,129 @@ df_long$base <- as.factor(df_long$base)
 
 
 df_long$species <- as.factor(df_long$species)
+
+species_cover <- df_long %>%
+  group_by(species, Continent, Fire_Int_Groups, PlantGroup) %>%
+  filter(n_distinct(StudyID) >=2) %>%
+  summarize(
+    MeanCover = mean(cover),
+    .groups = "drop"
+  ) %>%
+  group_by(Continent, Fire_Int_Groups, PlantGroup) %>%
+  slice_max(
+    MeanCover,
+    n = 3,
+    with_ties = FALSE
+  )
+  
+
+herbplot <- ggplot(
+  subset(species_cover, PlantGroup == "herb"), aes(x = Fire_Int_Groups, y = MeanCover,
+                     color = species)
+) +
+  geom_point(size = 3) +
+  facet_wrap(~Continent) +
+  theme_bw() +
+  theme(
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    legend.title = element_text(size = 16),
+    legend.direction = "vertical",
+    axis.title.y = element_text(size = 16),
+    axis.title.x = element_text(size = 16),
+    axis.text = element_text(size = 14),
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank(),
+    plot.title = element_text(size = 18, hjust = 0.5)
+  )
+
+treeplot <- ggplot(
+  subset(species_cover, PlantGroup == "tree"), aes(x = Fire_Int_Groups, y = MeanCover,
+                                                   color = species)
+) +
+  geom_point(size = 3) +
+  facet_wrap(~Continent) +
+  theme_bw() +
+  theme(
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    legend.title = element_text(size = 16),
+    legend.direction = "vertical",
+    axis.title.y = element_text(size = 16),
+    axis.title.x = element_text(size = 16),
+    axis.text = element_text(size = 14),
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank(),
+    plot.title = element_text(size = 18, hjust = 0.5)
+  )
+
+
+dwarfplot <- ggplot(
+  subset(species_cover, PlantGroup == "dwarfshrub"), aes(x = Fire_Int_Groups, y = MeanCover,
+                                                   color = species)
+) +
+  geom_point(size = 3) +
+  facet_wrap(~Continent) +
+  theme_bw() +
+  theme(
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    legend.title = element_text(size = 16),
+    legend.direction = "vertical",
+    axis.title.y = element_text(size = 16),
+    axis.title.x = element_text(size = 16),
+    axis.text = element_text(size = 14),
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank(),
+    plot.title = element_text(size = 18, hjust = 0.5)
+  )
+
+grassplot <- ggplot(
+  subset(species_cover, PlantGroup == "graminoid"), aes(x = Fire_Int_Groups, y = MeanCover,
+                                                   color = species)
+) +
+  geom_point(size = 3) +
+  facet_wrap(~Continent) +
+  theme_bw() +
+  theme(
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    legend.title = element_text(size = 16),
+    legend.direction = "vertical",
+    axis.title.y = element_text(size = 16),
+    axis.title.x = element_text(size = 16),
+    axis.text = element_text(size = 14),
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank(),
+    plot.title = element_text(size = 18, hjust = 0.5)
+  )
+
+mossplot <- ggplot(
+  subset(species_cover, PlantGroup == "bryophyte"), aes(x = Fire_Int_Groups, y = MeanCover,
+                                                   color = species)
+) +
+  geom_point(size = 3) +
+  facet_wrap(~Continent) +
+  theme_bw() +
+  theme(
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    legend.title = element_text(size = 16),
+    legend.direction = "vertical",
+    axis.title.y = element_text(size = 16),
+    axis.title.x = element_text(size = 16),
+    axis.text = element_text(size = 14),
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank(),
+    plot.title = element_text(size = 18, hjust = 0.5)
+  )
+
+plots <- (herbplot + dwarfplot) / (grassplot + mossplot)
+
+ggsave(treeplot, filename = "treeplot_new.png", dpi = 300,
+       height = 4, width = 8)
+ggsave(plots, filename = "plots_new.png", dpi = 300,
+       height = 8, width = 16)
 
 ####What species have data?
 
