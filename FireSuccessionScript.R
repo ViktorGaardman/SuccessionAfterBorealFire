@@ -7,6 +7,8 @@ library(splines)
 library(glmmTMB)
 library(brms)
 
+set.seed(123)
+
 rm(list=ls())
 
 options(contrasts = c("contr.sum", "contr.poly"))
@@ -105,6 +107,9 @@ df_long <- subset(df_long, !species == 0)
 
 df_long <- df_long %>% 
   mutate(across(c("Fire_Int_Groups", "Continent", "StudyID"), as.factor))
+
+df_long <- df_long |> 
+  filter(Years_since_fire >= 1, Years_since_fire <= 10)
 
 #Filter out bryophytes
 df_traits <- df_long %>%
@@ -1847,7 +1852,7 @@ mossspor_plot <- ggplot(pred_grid_long,
              )) +
   scale_color_manual(values = c("black", "#E69F00")) +
   scale_fill_manual(values = c("black", "#E69F00")) +
-  labs(x = "Years since fire", y = "Predicted probability",
+  labs(x = "Years since fire", y = "Frequency",
        color = "Sporophyte frequency") +
   theme_bw() +
   scale_x_continuous(limits = c(1,10), n.breaks = 6)+
@@ -1977,7 +1982,7 @@ primlife_plot <- ggplot(pred_long_life,
   facet_grid(Continent ~ Intensity) +
   scale_color_manual(values = c("black", "#E69F00", "#009E73")) +
   scale_fill_manual(values = c("black", "#E69F00", "#009E73")) +
-  labs(x = "Years since fire", y = "Predicted probability",
+  labs(x = "Years since fire", y = "Frequency",
        color = "Primary lifeform") +
   guides(fill = "none") +
   theme_bw() +
@@ -2004,7 +2009,7 @@ mossplots <-  mosslength_plot / mossspor_plot / primlife_plot +
 
 mossplots
 
-ggsave(mossplots, filename = "mossplots.png", height = 12.67,
+ggsave(mossplots, filename = "mossplots.TIFF", height = 12.67,
        width = 13, dpi = 450)
 
 
@@ -2822,7 +2827,7 @@ df_sizes$Fire_Int_Groups <- factor(
 IndSizePlot <- ggplot(df_sizes, aes(x = Years_since_fire,
                                     y = log10(studysize))) +
   geom_jitter(aes(color = Fire_Int_Groups), size = 2.5, 
-              height = 0.15, width = 0) +
+              height = 0.05, width = 0.3) +
   facet_wrap(~Continent, 
              labeller = labeller(
                Continent = c(
@@ -2859,7 +2864,7 @@ IndSizePlot
 
 Figure1Plots <- DataPlot /StudyPlot / IndSizePlot
 Figure1Plots
-ggsave(Figure1Plots, filename = "Fig1.TIFF",
+ggsave(Figure1Plots, filename = "Fig1.png",
        dpi = 300, height = 8.45, width = 13)
 
 
@@ -3092,15 +3097,210 @@ jaccardplot <- ggplot(result, aes(x = comparison, y = jaccard)) +
         strip.background = element_rect(fill = "white", colour = "NA"))
 
 
-richnessplots <- richnessplot / unique_plot / jaccardplot
+richnessplots <- richnessplot / unique_plot / jaccard_SE
 
 ggsave(richnessplots, filename = "Richnessplots.png",
        dpi = 450, height=10.56, width=13)
 
+#Bootstrap jaccard
+calculate_jaccard <- function(data) {
+  
+  species_sets <- data %>%
+    filter(!grepl("\\.sp", species)) %>%
+    distinct(Continent, PlantGroup,
+             Fire_Int_Groups, species)
+  
+  groups <- species_sets %>%
+    distinct(Continent, PlantGroup) %>%
+    crossing(
+      comparison = c("Low-Medium",
+                     "Medium-High",
+                     "Low-High")
+    )
+  
+  groups %>%
+    mutate(
+      jaccard = pmap_dbl(
+        list(Continent, PlantGroup, comparison),
+        function(cont, plant, comp) {
+          
+          pair <- strsplit(comp, "-")[[1]]
+          
+          sp1 <- species_sets %>%
+            filter(Continent == cont,
+                   PlantGroup == plant,
+                   Fire_Int_Groups == pair[1]) %>%
+            pull(species)
+          
+          sp2 <- species_sets %>%
+            filter(Continent == cont,
+                   PlantGroup == plant,
+                   Fire_Int_Groups == pair[2]) %>%
+            pull(species)
+      
+          shared <- length(intersect(sp1, sp2))
+          total <- length(union(sp1, sp2))
+          
+          if (total == 0) return(NA_real_)
+          
+          shared / total
+        }
+      )
+    )
+}
 
+boot_results <- map_dfr(1:1000, function(i) {
+  
+  boot_data <- df_long %>%
+    mutate(StudyID = as.character(StudyID)) %>%
+    group_by(Continent) %>%
+    group_modify(~ {
+      
+      data_group <- .x
+      
+      studies <- unique(data_group$StudyID)
+      
+      sampled_studies <- sample(
+        studies,
+        size = length(studies),
+        replace = TRUE
+      )
+      
+      map2_dfr(
+        sampled_studies,
+        seq_along(sampled_studies),
+        ~ data_group %>%
+          filter(StudyID == .x) %>%
+          mutate(BootStudyID = .y)
+      )
+    }) %>%
+    ungroup()
+  
+  calculate_jaccard(boot_data) %>%
+    mutate(iteration = i)
+  
+})
 
+boot_summary <- boot_results %>%
+  group_by(Continent, PlantGroup, comparison) %>%
+  summarise(
+    boot_mean = mean(jaccard, na.rm = TRUE),
+    SE = sd(jaccard, na.rm = TRUE),
+    CI_lower = quantile(jaccard, 0.025, na.rm = TRUE),
+    CI_upper = quantile(jaccard, 0.975, na.rm = TRUE),
+    n_valid = sum(!is.na(jaccard)),
+    .groups = "drop"
+  )
 
+result_final <- calculate_jaccard(df_long) %>%
+  left_join(
+    boot_summary,
+    by = c("Continent", "PlantGroup", "comparison")
+  ) %>%
+  mutate(
+    bootstrap_bias = boot_mean - jaccard
+  )
 
+result_final <- result_final %>%
+  mutate(
+    comparison = factor(
+      comparison,
+      levels = c("Low-Medium", "Medium-High", "Low-High"),
+      ordered = TRUE
+    )
+  )
+
+result_final$PlantGroup <- factor(
+  result_final$PlantGroup,
+  levels = c("tree", "shrub", "herb", "dwarfshrub",
+             "graminoid", "bryophyte")
+)
+
+jaccardplot2 <- ggplot(result_final, aes(x = comparison, y = jaccard)) +
+  geom_col(aes(fill = comparison)) +
+  labs(y = "Jaccard similarity",
+       fill = "Comparison") +
+  theme_bw() +
+  geom_errorbar(
+    aes(ymin = CI_lower, ymax = CI_upper),
+    width = 0.2
+  ) +
+  facet_grid(Continent ~ PlantGroup,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"),
+               PlantGroup = c(
+                 "bryophyte" = "Bryophytes",
+                 "dwarfshrub" = "Dwarfshrubs",
+                 "graminoid" = "Graminoids",
+                 "herb" = "Herbs",
+                 "shrub" = "Shrubs",
+                 "tree" = "Trees"
+               ))) +
+  scale_fill_manual(values=c("#9F9D87", "#C66421", "#8B5C88"))+
+  theme(legend.position="right",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text.y = element_text(size = 14),
+        axis.text.x = element_blank(),
+        strip.text.x = element_blank(),
+        strip.text.y = element_text(size = 16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA"))
+
+jaccardplot2
+
+result_final <- result_final |> 
+  mutate(
+    SE_low = jaccard - SE,
+    SE_high = pmin(jaccard + SE, 1.0)
+  )
+
+jaccard_SE <- ggplot(result_final, aes(x = comparison, y = jaccard)) +
+  geom_col(aes(fill = comparison)) +
+  labs(y = "Jaccard similarity",
+       fill = "Comparison") +
+  theme_bw() +
+  geom_errorbar(
+    aes(ymin = SE_low, ymax = SE_high),
+    width = 0.2
+  ) +
+  scale_y_continuous(limits = c(0, 1), 
+                     breaks = seq(0, 1, by = 0.25)) +
+  facet_grid(Continent ~ PlantGroup,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"),
+               PlantGroup = c(
+                 "bryophyte" = "Bryophytes",
+                 "dwarfshrub" = "Dwarfshrubs",
+                 "graminoid" = "Graminoids",
+                 "herb" = "Herbs",
+                 "shrub" = "Shrubs",
+                 "tree" = "Trees"
+               ))) +
+  scale_fill_manual(values=c("#9F9D87", "#C66421", "#8B5C88"))+
+  theme(legend.position="right",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text.y = element_text(size = 14),
+        axis.text.x = element_blank(),
+        strip.text.x = element_blank(),
+        strip.text.y = element_text(size = 16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA"))
 
 
 
@@ -3122,7 +3322,7 @@ writexl::write_xlsx(richness_list, "richness_list.xlsx")
 
 
 #Summary stuff
-df_summary <- df_long %>%
+df_summary <- df_filled %>%
   mutate(
     fire_bin = case_when(
       Years_since_fire >= 1 & Years_since_fire <= 5  ~ "1-5",
@@ -3140,11 +3340,11 @@ df_percent <- df_summary %>%
     .groups = "drop"
   ) %>%
   ungroup()
-range(df_long$studysize)
-quantile(df_long$studysize, probs = c(0.05, 0.95), na.rm = TRUE)
+range(df_filled$studysize)
+quantile(df_filled$studysize, probs = c(0.05, 0.95), na.rm = TRUE)
 
-df_long$StudyID <- as.numeric(df_long$StudyID)
-range(df_long$StudyID)
+df_filled$StudyID <- as.numeric(df_filled$StudyID)
+range(df_filled$StudyID)
 
-df_long$RowID <- as.numeric(df_long$RowID)
-range(df_long$RowID)
+df_filled$RowID <- as.numeric(df_filled$RowID)
+range(df_filled$RowID)

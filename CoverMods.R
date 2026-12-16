@@ -9,6 +9,8 @@ library(mgcv)
 library(emmeans)
 library(splines)
 
+set.seed(123)
+
 rm(list=ls())
 
 options(contrasts = c("contr.sum", "contr.poly"))
@@ -97,7 +99,7 @@ StudyPlot
 #Size investigated
 df_sizes <- df %>%
   mutate(
-    studysize = Plot_size * Sample_size
+    studysize = as.numeric(Plot_size) * Sample_size
   )
 
 df_sizes <- df_sizes %>%
@@ -147,7 +149,7 @@ SizePlot <- ggplot(df_sizes, aes(x = Years_since_fire,
 SizePlot
 
 IndSizePlot <- ggplot(df_sizes, aes(x = Years_since_fire,
-                                 y = log10(studysize))) +
+                                 y = log10(SumSize))) +
   geom_jitter(aes(color = Fire_Int_Groups), size = 2.5, 
              height = 0.15, width = 0) +
   facet_wrap(~Continent, 
@@ -160,7 +162,7 @@ IndSizePlot <- ggplot(df_sizes, aes(x = Years_since_fire,
   labs(
     x = "Years since fire",
     y = expression(Area~studied~(m^2)),
-    fill = "Fire intensity"
+    color = "Fire intensity"
   ) +
   scale_x_continuous(limits = c(0,21), n.breaks= 12) +
   scale_y_continuous(
@@ -270,7 +272,7 @@ df_long$Per_sc <- as.numeric(scale(df_long$AvgPer, center = TRUE, scale = TRUE))
 #Create a total size of study column
 df_long <- df_long %>%
   mutate(
-    studysize = Plot_size * Sample_size
+    studysize = as.numeric(Plot_size) * Sample_size
   )
 
 #Use only first 10 years after fire
@@ -288,121 +290,202 @@ df_long$base <- as.factor(df_long$base)
 
 df_long$species <- as.factor(df_long$species)
 
-species_cover <- df_long %>%
-  group_by(species, Continent, Fire_Int_Groups, PlantGroup) %>%
-  filter(n_distinct(StudyID) >=2) %>%
-  summarize(
-    MeanCover = mean(cover),
-    .groups = "drop"
-  ) %>%
-  group_by(Continent, Fire_Int_Groups, PlantGroup) %>%
-  slice_max(
-    MeanCover,
-    n = 3,
-    with_ties = FALSE
+df_long <- df_long |>
+  mutate(
+    FirePeriod = case_when(
+      Years_since_fire %in% 1:5 ~ "FirstFiveYears",
+      Years_since_fire %in% 6:10 ~ "FiveToTenYears",
+      TRUE ~ NA_character_
+    )
   )
-  
+
+explore <- df_long |> 
+  filter(Continent == "North_America" & FirePeriod == "FiveToTenYears") |> 
+  group_by(StudyID, PlantGroup) |> 
+  summarize(
+    n_species = n_distinct(species)
+  )
+
+species_cover <- df_long %>%
+    group_by(species, Continent, Fire_Int_Groups, PlantGroup) %>%
+    filter(n_distinct(StudyID) >=2) %>%
+    summarize(
+      MeanCover = mean(cover),
+      .groups = "drop"
+    ) %>%
+    group_by(Continent, Fire_Int_Groups, PlantGroup) %>%
+    slice_max(
+      MeanCover,
+      n = 3,
+      with_ties = FALSE
+    )
+
+safe_colorblind_palette <- c("#88CCEE", "#CC6677", "#DDCC77", "#117733", "#332288", "#AA4499", 
+                             "#44AA99", "#999933", "#882255", "#661100", "#6699CC", "#888888")
 
 herbplot <- ggplot(
   subset(species_cover, PlantGroup == "herb"), aes(x = Fire_Int_Groups, y = MeanCover,
                      color = species)
 ) +
-  geom_point(size = 3) +
-  facet_wrap(~Continent) +
+  geom_point(size = 4) +
+  facet_wrap(~ Continent,
+             labeller = labeller(Continent = function(x) gsub("_", " ", x))) +
   theme_bw() +
+  scale_color_discrete(palette = safe_colorblind_palette,
+                       labels = function(x) gsub("_", " ", x)) +
+  labs(
+    y = "Mean cover",
+    color = "Species") +
   theme(
     legend.position = "right",
     legend.text = element_text(size = 14),
     legend.title = element_text(size = 16),
     legend.direction = "vertical",
     axis.title.y = element_text(size = 16),
-    axis.title.x = element_text(size = 16),
+    axis.title.x = element_blank(),
     axis.text = element_text(size = 14),
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
-    plot.title = element_text(size = 18, hjust = 0.5)
+   strip.background = element_rect(
+     fill = "white",
+     color = "black"
+   ),
+   strip.text = element_text(size = 12)
   )
+
+herbplot
 
 treeplot <- ggplot(
   subset(species_cover, PlantGroup == "tree"), aes(x = Fire_Int_Groups, y = MeanCover,
                                                    color = species)
 ) +
-  geom_point(size = 3) +
-  facet_wrap(~Continent) +
+  geom_point(size = 4) +
+  facet_wrap(~ Continent,
+             labeller = labeller(Continent = function(x) gsub("_", " ", x))) +
   theme_bw() +
+  scale_color_discrete(palette = safe_colorblind_palette,
+                       labels = function(x) gsub("_", " ", x)) +
+  labs(
+    y = "Mean cover",
+    color = "Species") +
   theme(
     legend.position = "right",
     legend.text = element_text(size = 14),
     legend.title = element_text(size = 16),
     legend.direction = "vertical",
     axis.title.y = element_text(size = 16),
-    axis.title.x = element_text(size = 16),
+    axis.title.x = element_blank(),
     axis.text = element_text(size = 14),
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
-    plot.title = element_text(size = 18, hjust = 0.5)
+    strip.background = element_rect(
+      fill = "white",
+      color = "black"
+    ),
+    strip.text = element_text(size = 12)
   )
 
+
+treeplot
 
 dwarfplot <- ggplot(
   subset(species_cover, PlantGroup == "dwarfshrub"), aes(x = Fire_Int_Groups, y = MeanCover,
                                                    color = species)
 ) +
-  geom_point(size = 3) +
-  facet_wrap(~Continent) +
+  geom_point(size = 4) +
+  facet_wrap(~ Continent,
+             labeller = labeller(Continent = function(x) gsub("_", " ", x))) +
   theme_bw() +
+  scale_color_discrete(palette = safe_colorblind_palette,
+                       labels = function(x) gsub("_", " ", x)) +
+  labs(
+    y = "Mean cover",
+    color = "Species") +
   theme(
     legend.position = "right",
     legend.text = element_text(size = 14),
     legend.title = element_text(size = 16),
     legend.direction = "vertical",
     axis.title.y = element_text(size = 16),
-    axis.title.x = element_text(size = 16),
+    axis.title.x = element_blank(),
     axis.text = element_text(size = 14),
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
-    plot.title = element_text(size = 18, hjust = 0.5)
+    strip.background = element_rect(
+      fill = "white",
+      color = "black"
+    ),
+    strip.text = element_text(size = 12)
   )
+
+
+dwarfplot
 
 grassplot <- ggplot(
   subset(species_cover, PlantGroup == "graminoid"), aes(x = Fire_Int_Groups, y = MeanCover,
                                                    color = species)
 ) +
-  geom_point(size = 3) +
-  facet_wrap(~Continent) +
+  geom_point(size = 4) +
+  facet_wrap(~ Continent,
+             labeller = labeller(Continent = function(x) gsub("_", " ", x))) +
   theme_bw() +
+  scale_color_discrete(palette = safe_colorblind_palette,
+                       labels = function(x) gsub("_", " ", x)) +
+  labs(
+    y = "Mean cover",
+    color = "Species") +
   theme(
     legend.position = "right",
     legend.text = element_text(size = 14),
     legend.title = element_text(size = 16),
     legend.direction = "vertical",
     axis.title.y = element_text(size = 16),
-    axis.title.x = element_text(size = 16),
+    axis.title.x = element_blank(),
     axis.text = element_text(size = 14),
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
-    plot.title = element_text(size = 18, hjust = 0.5)
+    strip.background = element_rect(
+      fill = "white",
+      color = "black"
+    ),
+    strip.text = element_text(size = 12)
   )
+
+
+grassplot
 
 mossplot <- ggplot(
   subset(species_cover, PlantGroup == "bryophyte"), aes(x = Fire_Int_Groups, y = MeanCover,
                                                    color = species)
 ) +
-  geom_point(size = 3) +
-  facet_wrap(~Continent) +
+  geom_point(size = 4) +
+  facet_wrap(~ Continent,
+             labeller = labeller(Continent = function(x) gsub("_", " ", x))) +
   theme_bw() +
+  scale_color_discrete(palette = safe_colorblind_palette,
+                       labels = function(x) gsub("_", " ", x)) +
+  labs(
+    y = "Mean cover",
+    color = "Species") +
   theme(
     legend.position = "right",
     legend.text = element_text(size = 14),
     legend.title = element_text(size = 16),
     legend.direction = "vertical",
     axis.title.y = element_text(size = 16),
-    axis.title.x = element_text(size = 16),
+    axis.title.x = element_blank(),
     axis.text = element_text(size = 14),
     panel.grid.minor = element_blank(),
     panel.grid.major = element_blank(),
-    plot.title = element_text(size = 18, hjust = 0.5)
+    strip.background = element_rect(
+      fill = "white",
+      color = "black"
+    ),
+    strip.text = element_text(size = 12)
   )
+
+
+mossplot
 
 plots <- (herbplot + dwarfplot) / (grassplot + mossplot)
 
