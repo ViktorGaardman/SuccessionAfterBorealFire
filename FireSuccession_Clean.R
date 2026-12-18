@@ -1262,3 +1262,669 @@ tree.cwm <-   # New dataframe where we can inspect the result
   )
 
 
+#Ground level seed mass
+
+seed_mass_mod <- glmmTMB(log(Mass_cwm) ~
+                           Years_since_fire * Continent * Fire_Int_Groups +
+                           Per_sc + 
+                           (1 | StudyID),
+                         dispformula = ~ Fire_Int_Groups,
+                         data = ground.cwm
+)
+
+seed_mass_mod2 <- glmmTMB(log(Mass_cwm) ~
+                           Years_since_fire * Continent * Fire_Int_Groups +
+                           (1 | StudyID),
+                         dispformula = ~ Fire_Int_Groups,
+                         data = ground.cwm
+)
+
+AIC_vals <- AIC(seed_mass_mod, seed_mass_mod2)
+AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
+AIC_vals
+
+summary(seed_mass_mod)
+Anova(seed_mass_mod, type = 'III')
+
+res <- simulateResiduals(seed_mass_mod2)
+plot(res)
+
+testDispersion(res)
+testUniformity(res)
+testOutliers(res)
+plotResiduals(res, ground.cwm$Continent)
+
+#Plot predictions!
+seedmass_pred <- emmeans(
+  seed_mass_mod,
+  ~ Years_since_fire | Fire_Int_Groups * Continent,
+  at = list(
+    Years_since_fire = seq(
+      min(ground.cwm$Years_since_fire, na.rm = TRUE),
+      max(ground.cwm$Years_since_fire, na.rm = TRUE),
+      length.out = 40
+    )
+  ),
+  weights = 'proportional'
+) |> 
+  as.data.frame() |> 
+  mutate(
+    fit   = exp(emmean),
+    lower = exp(asymp.LCL),
+    upper = exp(asymp.UCL)
+  )
+
+seedmass_pred$Fire_Int_Groups <- factor(
+  seedmass_pred$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+sig_label_seedmass <- "Years since fire * \nFire intensity (p=0.02)\nContinent * \nFire intensity (p=0.04)"
+
+seedmassplot <- ggplot(seedmass_pred,
+                        aes(x = Years_since_fire,
+                            y = fit,
+                            color = Fire_Int_Groups)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
+              alpha = 0.2, color = NA, show.legend = FALSE) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~ Continent,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_seedmass),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3.5,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Years since fire",
+    y = "mg"
+  ) +
+  scale_x_continuous(limits = c(1,10), n.breaks = 6) +
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  theme_bw() +
+  ggtitle("Seed dry mass")+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+seedmassplot
+
+#Ground level plant height
+
+ggplot(ground.cwm, aes(x = Years_since_fire, y = Height_cwm, 
+                       by = Fire_Int_Groups))+
+  geom_point(aes(color= Fire_Int_Groups))+
+  geom_smooth(aes(color = Fire_Int_Groups))+
+  facet_wrap(~Continent)
+
+plant_height_mod <- glmmTMB(log(Height_cwm) ~
+                           Years_since_fire * Continent * Fire_Int_Groups +
+                           (1 | StudyID),
+                         data = ground.cwm
+)
+
+plant_height_mod2 <- glmmTMB(log(Height_cwm) ~
+                            Years_since_fire * Continent * Fire_Int_Groups +
+                            (1 | StudyID),
+                          data = ground.cwm
+)
+
+AIC_vals <- AIC(plant_height_mod, plant_height_mod2)
+AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
+AIC_vals
+
+summary(plant_height_mod)
+Anova(plant_height_mod, type = 'III')
+
+res <- simulateResiduals(plant_height_mod)
+plot(res)
+
+testDispersion(res)
+testUniformity(res)
+testOutliers(res)
+plotResiduals(res, height.cwm$Fire_Int_Groups)
+
+#Plot predictions!
+plantheight_pred <- emmeans(
+  plant_height_mod,
+  ~ Years_since_fire | Fire_Int_Groups * Continent,
+  at = list(
+    Years_since_fire = seq(
+      min(ground.cwm$Years_since_fire, na.rm = TRUE),
+      max(ground.cwm$Years_since_fire, na.rm = TRUE),
+      length.out = 40
+    )
+  ),
+  weights = 'proportional'
+) |> 
+  as.data.frame() |> 
+  mutate(
+    fit   = exp(emmean),
+    lower = exp(asymp.LCL),
+    upper = exp(asymp.UCL)
+  )
+
+plantheight_pred$Fire_Int_Groups <- factor(
+  plantheight_pred$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+sig_label_plantheight <- "Years since fire * \nContinent (p=0.02)\nFire intensity (p<0.0001)"
+
+plantheightplot <- ggplot(plantheight_pred,
+                       aes(x = Years_since_fire,
+                           y = fit,
+                           color = Fire_Int_Groups)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
+              alpha = 0.2, color = NA, show.legend = FALSE) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~ Continent,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_plantheight),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3.5,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Years since fire",
+    y = "m"
+  ) +
+  scale_x_continuous(limits = c(1,10), n.breaks = 6) +
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  theme_bw() +
+  ggtitle("Plant height") +
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(size = 16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+plantheightplot
+
+#Ground level leaf nitrogen
+
+
+ggplot(ground.cwm, aes(x = Years_since_fire, y = Nitrogen_cwm, 
+                       by = Fire_Int_Groups))+
+  geom_point(aes(color= Fire_Int_Groups))+
+  geom_smooth(aes(color = Fire_Int_Groups))+
+  facet_wrap(~Continent)
+
+nitrogen_mod <- glmmTMB(Nitrogen_cwm ~
+                              Years_since_fire * Continent * Fire_Int_Groups +
+                              (1 | StudyID),
+                            data = ground.cwm
+)
+
+nitrogen_mod2 <- glmmTMB(log(Nitrogen_cwm) ~
+                               Years_since_fire * Continent * Fire_Int_Groups +
+                               (1 | StudyID),
+                             data = ground.cwm,
+                         REML = FALSE
+)
+
+AIC_vals <- AIC(nitrogen_mod, nitrogen_mod2)
+AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
+AIC_vals
+
+summary(nitrogen_mod)
+Anova(nitrogen_mod, type = 'III')
+
+res <- simulateResiduals(nitrogen_mod)
+plot(res)
+
+testDispersion(res)
+testUniformity(res)
+testOutliers(res)
+plotResiduals(res, ground.cwm$Fire_Int_Groups)
+
+#Plot predictions!
+nitrogen_pred <- emmeans(
+  nitrogen_mod,
+  ~ Years_since_fire | Fire_Int_Groups * Continent,
+  at = list(
+    Years_since_fire = seq(
+      min(ground.cwm$Years_since_fire, na.rm = TRUE),
+      max(ground.cwm$Years_since_fire, na.rm = TRUE),
+      length.out = 40
+    )
+  ),
+  weights = 'proportional'
+) |> 
+  as.data.frame() |> 
+  mutate(
+    fit   = emmean,
+    lower = asymp.LCL,
+    upper = asymp.UCL
+  )
+
+nitrogen_pred$Fire_Int_Groups <- factor(
+  nitrogen_pred$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+sig_label_leafnitrogen <- "Years since fire * \nContinent *\nFire intensity (p=0.03)"
+
+leafnitrogenplot <- ggplot(nitrogen_pred,
+                          aes(x = Years_since_fire,
+                              y = fit,
+                              color = Fire_Int_Groups)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
+              alpha = 0.2, color = NA, show.legend = FALSE) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~ Continent,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_leafnitrogen),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3.5,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Years since fire",
+    y = "mg/g"
+  ) +
+  scale_x_continuous(limits = c(1,10), n.breaks = 6) +
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  theme_bw() +
+  ggtitle("Leaf nitrogen")+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_text(size = 16),
+        axis.title.y = element_text(size = 16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+leafnitrogenplot
+
+#Ground level SLA
+
+ggplot(ground.cwm, aes(x = Years_since_fire, y = Area_cwm, 
+                       by = Fire_Int_Groups))+
+  geom_point(aes(color= Fire_Int_Groups))+
+  geom_smooth(aes(color = Fire_Int_Groups))+
+  facet_wrap(~Continent)
+
+SLA_mod <- glmmTMB(log(Area_cwm) ~
+                          Years_since_fire * Continent * Fire_Int_Groups +
+                          (1 | StudyID),
+                        data = ground.cwm
+)
+
+SLA_mod2 <- glmmTMB(log(Area_cwm) ~
+                           Years_since_fire * Continent * Fire_Int_Groups +
+                      Temp_sc +
+                           (1 | StudyID),
+                         data = ground.cwm,
+                    REML = FALSE
+)
+
+AIC_vals <- AIC(SLA_mod, SLA_mod2)
+AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
+AIC_vals
+
+summary(SLA_mod)
+Anova(SLA_mod, type = 'III')
+
+res <- simulateResiduals(SLA_mod)
+plot(res)
+
+testDispersion(res)
+testUniformity(res)
+testOutliers(res)
+plotResiduals(res, ground.cwm$Fire_Int_Groups)
+
+#Plot predictions!
+SLA_pred <- emmeans(
+  SLA_mod,
+  ~ Years_since_fire | Fire_Int_Groups * Continent,
+  at = list(
+    Years_since_fire = seq(
+      min(ground.cwm$Years_since_fire, na.rm = TRUE),
+      max(ground.cwm$Years_since_fire, na.rm = TRUE),
+      length.out = 40
+    )
+  ),
+  weights = 'proportional'
+) |> 
+  as.data.frame() |> 
+  mutate(
+    fit   = exp(emmean),
+    lower = exp(asymp.LCL),
+    upper = exp(asymp.UCL)
+  )
+
+SLA_pred$Fire_Int_Groups <- factor(
+  SLA_pred$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+sig_label_SLA <- "Years since fire * \nContinent *\nFire intensity (p=0.02)"
+
+SLAplot <- ggplot(SLA_pred,
+                           aes(x = Years_since_fire,
+                               y = fit,
+                               color = Fire_Int_Groups)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
+              alpha = 0.2, color = NA, show.legend = FALSE) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~ Continent,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_SLA),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3.5,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Years since fire",
+    y = expression(mm^2/mg)
+  ) +
+  scale_x_continuous(limits = c(1,10), n.breaks = 6) +
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  theme_bw() +
+  ggtitle("SLA")+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_text(size=16),
+        axis.title.y = element_text(size=16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+SLAplot
+
+combinedtraitplot_ground <- ( (plantheightplot|seedmassplot)/
+  (SLAplot|leafnitrogenplot) ) + plot_annotation(tag_levels = "A")
+
+combinedtraitplot_ground
+
+ggsave(plot = combinedtraitplot_ground, filename = "traitplots_ground.png",
+       dpi = 300, height = 8.45, width = 13)
+
+
+#Tree layer SLA
+#One for Eurasia, one for North America
+
+ggplot(tree.cwm, aes(x = Years_since_fire, y = Area_cwm, 
+                       by = Fire_Int_Groups))+
+  geom_point(aes(color= Fire_Int_Groups))+
+  geom_smooth(aes(color = Fire_Int_Groups))+
+  facet_wrap(~Continent)
+
+tree.eu <- tree.cwm |> 
+  filter(Continent == "Eurasia") |> 
+  filter(Years_since_fire >= 1, Years_since_fire <= 5)
+
+tree.na <- tree.cwm |> 
+  filter(Continent == "North_America")
+
+SLA.eu <- tree.eu |> 
+  filter(!is.na(Area_cwm))
+
+SLA_tree_eu <- glmmTMB(log(Area_cwm) ~
+                     Years_since_fire * Fire_Int_Groups +
+                     (1 | StudyID),
+                     dispformula = ~ Fire_Int_Groups,
+                   data = SLA.eu
+)
+
+SLA_tree_eu2 <- glmmTMB(log(Area_cwm) ~
+                      Years_since_fire * Fire_Int_Groups +
+                        Temp_sc +
+                      (1 | StudyID),
+                    data = tree.eu,
+                    REML = FALSE
+)
+
+AIC_vals <- AIC(SLA_tree_eu, SLA_tree_eu2)
+AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
+AIC_vals
+
+summary(SLA_tree_eu)
+Anova(SLA_tree_eu, type = 'III')
+
+res <- simulateResiduals(SLA_tree_eu)
+plot(res)
+
+testDispersion(res)
+testUniformity(res)
+testOutliers(res)
+plotResiduals(res, SLA.eu$Fire_Int_Groups)
+
+#Plot predictions!
+SLA_tree_eu_pred <- emmeans(
+  SLA_tree_eu,
+  ~ Years_since_fire | Fire_Int_Groups,
+  at = list(
+    Years_since_fire = seq(
+      min(tree.eu$Years_since_fire, na.rm = TRUE),
+      max(tree.eu$Years_since_fire, na.rm = TRUE),
+      length.out = 40
+    )
+  ),
+  weights = 'proportional'
+) |> 
+  as.data.frame() |> 
+  mutate(
+    fit   = exp(emmean),
+    lower = exp(asymp.LCL),
+    upper = exp(asymp.UCL)
+  )
+
+SLA_tree_eu_pred$Fire_Int_Groups <- factor(
+  SLA_tree_eu_pred$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+sig_label_SLA_teu <- "Years since fire * \nContinent *\nFire intensity (p=0.03)"
+
+SLA_tree_eu_plot <- ggplot(SLA_tree_eu_pred,
+                  aes(x = Years_since_fire,
+                      y = fit,
+                      color = Fire_Int_Groups)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
+              alpha = 0.2, color = NA, show.legend = FALSE) +
+  geom_line(linewidth = 1.2) +
+  facet_wrap(~ Continent,
+             labeller = labeller(
+               Continent = c(
+                 "Eurasia" = "Eurasia",
+                 "North_America" = "North America"))) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_SLA_teu),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3.5,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Years since fire",
+    y = expression(mm^2/mg)
+  ) +
+  scale_x_continuous(limits = c(1,5), n.breaks = 4) +
+  scale_y_continuous(limits= c(4, 20), n.breaks = 4) +
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  theme_bw() +
+  ggtitle("SLA")+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_text(size=16),
+        axis.title.y = element_text(size=16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+SLA_tree_eu_plot
+
+SLA.na <- tree.na |> 
+  filter(!is.na(Area_cwm))
+
+SLA_tree_na <- glmmTMB(log(Area_cwm) ~
+                         Years_since_fire * Fire_Int_Groups +
+                         Per_sc + Temp_sc +
+                         (1 | StudyID),
+                       data = SLA.na
+)
+
+SLA_tree_na2 <- glmmTMB(log(Area_cwm) ~
+                          Years_since_fire * Fire_Int_Groups +
+                          Temp_sc + Per_sc +
+                          (1 | StudyID),
+                        data = SLA.na,
+                        REML = FALSE
+)
+
+AIC_vals <- AIC(SLA_tree_na, SLA_tree_na2)
+AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
+AIC_vals
+
+summary(SLA_tree_na)
+Anova(SLA_tree_na, type = 'III')
+
+res <- simulateResiduals(SLA_tree_na)
+plot(res)
+
+testDispersion(res)
+testUniformity(res)
+testOutliers(res)
+plotResiduals(res, SLA.na$Fire_Int_Groups)
+
+#Plot predictions!
+SLA_tree_na_pred <- emmeans(
+  SLA_tree_na,
+  ~ Years_since_fire | Fire_Int_Groups,
+  at = list(
+    Years_since_fire = seq(
+      min(tree.eu$Years_since_fire, na.rm = TRUE),
+      max(tree.eu$Years_since_fire, na.rm = TRUE),
+      length.out = 40
+    )
+  ),
+  weights = 'proportional'
+) |> 
+  as.data.frame() |> 
+  mutate(
+    fit   = exp(emmean),
+    lower = exp(asymp.LCL),
+    upper = exp(asymp.UCL)
+  )
+
+SLA_tree_na_pred$Fire_Int_Groups <- factor(
+  SLA_tree_na_pred$Fire_Int_Groups,
+  levels = c("Low", "Medium", "High")
+)
+
+sig_label_SLA_tna <- "Years since fire * \nContinent *\nFire intensity (p=0.03)"
+
+SLA_tree_na_plot <- ggplot(SLA_tree_na_pred,
+                           aes(x = Years_since_fire,
+                               y = fit,
+                               color = Fire_Int_Groups)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
+              alpha = 0.2, color = NA, show.legend = FALSE) +
+  geom_line(linewidth = 1.2) +
+  geom_text_npc(
+    data = data.frame(
+      label = sig_label_SLA_tna),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3.5,
+    inherit.aes = FALSE
+  ) +
+  labs(
+    x = "Years since fire",
+    y = expression(mm^2/mg)
+  ) +
+  scale_x_continuous(limits = c(1,5), n.breaks = 4) +
+  scale_y_continuous(limits= c(4, 20), n.breaks = 4) +
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  theme_bw() +
+  ggtitle("SLA")+
+  theme(legend.position="none",
+        legend.text=element_text(size=16),
+        legend.title=element_text(size=18),
+        legend.direction='vertical',
+        axis.title.x = element_text(size=16),
+        axis.title.y = element_text(size=16),
+        axis.text = element_text(size = 14),
+        strip.text = element_text(size=16),
+        panel.grid.minor = element_blank(), 
+        panel.grid.major = element_blank(),
+        plot.title = element_text(size = 18, hjust = 0.5),
+        strip.background = element_rect(fill = "white", colour = "NA")) 
+
+SLA_tree_na_plot
+
