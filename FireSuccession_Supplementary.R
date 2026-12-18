@@ -73,13 +73,9 @@ species_long <- left_join(
 species_long <- species_long %>%
   mutate(cover = as.numeric(unlist(cover)))
 
-#Drop zeros
-species_long <- subset(species_long, !species == 0)
-
 #Add metadata
 species_long_meta <- species_long %>%
   left_join(metadata, by = c("RowID", "StudyID"))
-
 
 #Step 3. Load climate data
 
@@ -108,18 +104,6 @@ df_long <- species_long_Perc %>%
 df_long$Temp_sc <- as.numeric(scale(df_long$Avg_Temp, center = TRUE, scale = TRUE))
 df_long$Per_sc <- as.numeric(scale(df_long$AvgPer, center = TRUE, scale = TRUE))
 
-#Create a column of total size of study
-df_long <- df_long %>%
-  mutate(
-    studysize = as.numeric(Plot_size) * Sample_size
-  )
-
-#scale studysize by mean studysize
-df_long <- df_long %>%
-  mutate(
-    area_sc = studysize / mean(studysize)
-  )
-
 #Use only first 10 years after fire
 df_long <- df_long %>%
   filter(Years_since_fire >= 1, Years_since_fire <= 10)
@@ -127,15 +111,23 @@ df_long <- df_long %>%
 #Sum cover per plantgroup
 summed_df <- df_long %>%
   group_by(StudyID, Years_since_fire, Fire_Int_Groups,
-           Continent, PlantGroup, Per_sc, Temp_sc, area_sc, Sample_size) %>%
+           Continent, PlantGroup, Per_sc, Temp_sc, Sample_size) %>%
   summarize(
     Total_cov = sum(cover),
     .groups = "drop"
   )
 
+#Remove zero entries if no positive entries exists for that
+#plant group and study
 summed_df <- summed_df %>%
+  group_by(StudyID, PlantGroup) %>%
+  filter(Total_cov > 0 | any(Total_cov > 0, na.rm = TRUE)) %>%
+  ungroup()
+
+#Make cover non-zero ang log
+summed_df <- summed_df |> 
   mutate(
-    sample_weight = Sample_size / mean(Sample_size, na.rm = TRUE)
+    log_cov = log(Total_cov + 0.1)
   )
 
 #Fit linear mixed models
@@ -154,18 +146,19 @@ ggplot(herb_df, aes(x = Years_since_fire, y = Total_cov)) +
   geom_point(aes(color = Fire_Int_Groups)) +
   facet_wrap(~Continent)
 
-herb_mod <- glmmTMB(log(Total_cov) ~
+herb_mod <- glmmTMB(log_cov~
                       Years_since_fire * Continent +
                       Years_since_fire * Fire_Int_Groups +
                       (1 | StudyID),
                     data = herb_df,
                     dispformula = ~ Continent)  
 
-herb_mod2 <- glmmTMB(log(Total_cov) ~
-                       Years_since_fire * Continent * Fire_Int_Groups +
+herb_mod2 <- glmmTMB(log_cov ~
+                       Years_since_fire * Continent +
+                       Years_since_fire * Fire_Int_Groups +
                        (1 | StudyID),
-                     dispformula = ~ Continent,
-                     data = herb_df)    
+                     data = herb_df,
+                     REML = TRUE)    
 
 AIC_vals <- AIC(herb_mod, herb_mod2)
 AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
@@ -207,7 +200,7 @@ herb_pred$Fire_Int_Groups <- factor(
   levels = c("Low", "Medium", "High")
 )
 
-sig_label <- "Years since fire * Continent (p < 0.001)\nYears since fire * Fire intensity (p = 0.001)"
+sig_label_herb <- "Years since fire * Continent (p=0.004)\nYears since fire * Fire intensity (p=0.005)"
 
 predherbplot <- ggplot(herb_pred,
                        aes(x = Years_since_fire,
@@ -223,17 +216,14 @@ predherbplot <- ggplot(herb_pred,
     y = "Predicted cover",
     color = "Fire intensity"
   ) +
-  geom_text(
+  geom_text_npc(
     data = data.frame(
       Continent = "Eurasia",
-      x = 1,
-      y = Inf,
-      label = sig_label
-    ),
-    aes(x = x, y = y, label = label),
+      label = sig_label_herb),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
     hjust = 0,
-    vjust = 1.3,
-    size = 5,
+    vjust = 1,
+    size = 3,
     inherit.aes = FALSE
   ) +
   scale_x_continuous(limits = c(1,10), n.breaks = 6) +
@@ -264,42 +254,45 @@ predherbplot
 #Dwarfshrubs
 
 dwarf_df <- summed_df %>%
-  filter(PlantGroup == "dwarfshrub")
+  filter(PlantGroup == "dwarfshrub") |> 
+  filter(!is.na(log_cov))
 
 ggplot(dwarf_df, aes(x = Years_since_fire, y = Total_cov)) +
   geom_smooth(aes(color = Fire_Int_Groups)) +
   geom_point(aes(color = Fire_Int_Groups)) +
   facet_wrap(~Continent)
 
-dwarf_mod <- glmmTMB(log(Total_cov) ~
-                       Years_since_fire * Continent *Fire_Int_Groups+
+dwarf_mod <- glmmTMB(log_cov ~
+                       Years_since_fire  +
+                       Continent * Fire_Int_Groups +
                        (1 | StudyID),
                      data = dwarf_df)  
 
-dwarf_mod2 <- glmmTMB(log(Total_cov) ~
-                        Years_since_fire * Fire_Int_Groups +
+dwarf_mod2 <- glmmTMB(log_cov ~
+                        Years_since_fire  +
                         Continent * Fire_Int_Groups +
                         (1 | StudyID),
-                      data = dwarf_df)     
+                      data = dwarf_df,
+                      REML = TRUE)     
 
 AIC_vals <- AIC(dwarf_mod, dwarf_mod2)
 AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
 AIC_vals
 
 summary(dwarf_mod)
-Anova(dwarf_mod2, type = 'III')
+Anova(dwarf_mod, type = 'III')
 
-res <- simulateResiduals(dwarf_mod2)
+res <- simulateResiduals(dwarf_mod)
 plot(res)
 
 testDispersion(res)
 testUniformity(res)
 testOutliers(res)
-plotResiduals(res, dwarf_df$Fire_Int_Groups)
+plotResiduals(res, dwarf_df$Continent)
 
 #Plot predictions!
 dwarf_pred <- emmeans(
-  dwarf_mod2,
+  dwarf_mod,
   ~ Years_since_fire | Fire_Int_Groups * Continent,
   at = list(
     Years_since_fire = seq(
@@ -323,7 +316,7 @@ dwarf_pred$Fire_Int_Groups <- factor(
   levels = c("Low", "Medium", "High")
 )
 
-sig_label_dwarf <- "Years since fire * Fire intensity (p < 0.01)"
+sig_label_dwarf <- "Continent * Fire intensity (p=0.02)\nYears since fire (p=0.001)"
 
 preddwarfplot <- ggplot(dwarf_pred,
                         aes(x = Years_since_fire,
@@ -334,17 +327,14 @@ preddwarfplot <- ggplot(dwarf_pred,
   geom_line(linewidth = 1.2) +
   scale_color_manual(values = c("#56B4E9", "#E69F00", "#D55E00")) + 
   scale_fill_manual(values = c("#56B4E9", "#E69F00", "#D55E00")) + 
-  geom_text(
+  geom_text_npc(
     data = data.frame(
       Continent = "Eurasia",
-      x = Inf,
-      y = Inf,
-      label = sig_label_dwarf
-    ),
-    aes(x = x, y = y, label = label),
-    hjust = 1.38,
-    vjust = 1.3,
-    size = 5,
+      label = sig_label_dwarf),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3,
     inherit.aes = FALSE
   ) +
   labs(
@@ -380,23 +370,28 @@ preddwarfplot
 #Graminoid
 
 grass_df <- summed_df %>%
-  filter(PlantGroup == "graminoid")
+  filter(PlantGroup == "graminoid") |> 
+  filter(!is.na(log_cov))
 
 ggplot(grass_df, aes(x = Years_since_fire, y = Total_cov)) +
   geom_smooth(aes(color = Fire_Int_Groups)) +
   geom_point(aes(color = Fire_Int_Groups)) +
   facet_wrap(~Continent)
 
-grass_mod <- glmmTMB(log(Total_cov) ~
-                       Years_since_fire * Continent *Fire_Int_Groups +
+grass_mod <- glmmTMB(log_cov ~
+                       Years_since_fire + 
+                       Continent  +
+                       Fire_Int_Groups +
                        (1 | StudyID),
-                     dispformula = ~ Continent,
                      data = grass_df)  
 
-grass_mod2 <- glmmTMB(log(Total_cov) ~
-                        Years_since_fire * Continent *Fire_Int_Groups +
+grass_mod2 <- glmmTMB(log_cov ~
+                        Years_since_fire * Continent +
+                        Years_since_fire * Fire_Int_Groups +
                         (1 | StudyID),
-                      data = grass_df)     
+                      dispformula = ~ Continent,
+                      data = grass_df,
+                      REML = TRUE)     
 
 AIC_vals <- AIC(grass_mod, grass_mod2)
 AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
@@ -411,7 +406,7 @@ plot(res)
 testDispersion(res)
 testUniformity(res)
 testOutliers(res)
-plotResiduals(res, grass_df$Fire_Int_Groups)
+plotResiduals(res, grass_df$Continent)
 
 
 #Plot predictions!
@@ -439,6 +434,8 @@ grass_pred$Fire_Int_Groups <- factor(
   levels = c("Low", "Medium", "High")
 )
 
+sig_label_grass <- "Years since fire (p=0.002)"
+
 predgrassplot <- ggplot(grass_pred,
                         aes(x = Years_since_fire,
                             y = fit,
@@ -452,6 +449,16 @@ predgrassplot <- ggplot(grass_pred,
     x = "Years since fire",
     y = "Predicted cover",
     color = "Fire intensity"
+  ) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_grass),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3,
+    inherit.aes = FALSE
   ) +
   scale_x_continuous(limits = c(1,10), n.breaks = 6) +
   theme_bw() +
@@ -480,22 +487,24 @@ predgrassplot
 #Mosses
 
 moss_df <- summed_df %>%
-  filter(PlantGroup == "bryophyte")
+  filter(PlantGroup == "bryophyte") |> 
+  filter(!is.na(log_cov))
 
 ggplot(moss_df, aes(x = Years_since_fire, y = Total_cov)) +
   geom_smooth(aes(color = Fire_Int_Groups)) +
   geom_jitter(aes(color = Fire_Int_Groups)) +
   facet_wrap(~Continent)
 
-moss_mod <- glmmTMB(log(Total_cov) ~
+moss_mod <- glmmTMB(log_cov ~
                       Years_since_fire * Continent *Fire_Int_Groups +
                       (1 | StudyID),
                     data = moss_df)  
 
-moss_mod2 <- glmmTMB(log(Total_cov) ~
+moss_mod2 <- glmmTMB(log_cov ~
                        Years_since_fire * Continent *Fire_Int_Groups +
                        (1 | StudyID),
-                     data = moss_df)     
+                     data = moss_df,
+                     REML = TRUE)     
 
 AIC_vals <- AIC(moss_mod, moss_mod2)
 AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
@@ -539,6 +548,8 @@ moss_pred$Fire_Int_Groups <- factor(
   levels = c("Low", "Medium", "High")
 )
 
+sig_label_moss <- "Years since fire * Continent * \nFire intensity (p=0.007)"
+
 predmossplot <- ggplot(moss_pred,
                        aes(x = Years_since_fire,
                            y = fit,
@@ -552,6 +563,16 @@ predmossplot <- ggplot(moss_pred,
     x = "Years since fire",
     y = "Predicted cover",
     color = "Fire intensity"
+  ) +
+  geom_text_npc(
+    data = data.frame(
+      Continent = "Eurasia",
+      label = sig_label_moss),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3,
+    inherit.aes = FALSE
   ) +
   scale_x_continuous(limits = c(1,10), n.breaks = 6) +
   theme_bw() +
@@ -582,21 +603,21 @@ predmossplot
 #Split data by continent due to large difference in data-amounts
 tree_NA <- summed_df %>%
   filter(PlantGroup == "tree") %>%
-  filter(Continent == "North_America")
+  filter(Continent == "North_America") |> 
+  filter(!is.na(log_cov))
 
 ggplot(tree_NA, aes(x = Years_since_fire, y = Total_cov)) +
   geom_smooth(aes(color = Fire_Int_Groups)) +
   geom_jitter(aes(color = Fire_Int_Groups))
 
-tree_mod_NA <- glmmTMB(log(Total_cov) ~
-                         Years_since_fire *
+tree_mod_NA <- glmmTMB(log_cov ~
+                         Years_since_fire +
                          Fire_Int_Groups +
                          (1 | StudyID),
-                       dispformula = ~ Fire_Int_Groups,
                        data = tree_NA)  
 
-tree_mod_NA2 <- glmmTMB(log(Total_cov) ~
-                          Years_since_fire *
+tree_mod_NA2 <- glmmTMB(log_cov ~
+                          Years_since_fire +
                           Fire_Int_Groups +
                           (1 | StudyID),
                         data = tree_NA)   
@@ -609,7 +630,7 @@ summary(tree_mod_NA)
 Anova(tree_mod_NA, type = 'III')
 
 
-res <- simulateResiduals(tree_mod_NA)
+res <- simulateResiduals(tree_mod_NA2)
 plot(res)
 
 testDispersion(res)
@@ -642,6 +663,8 @@ tree_pred_NA$Fire_Int_Groups <- factor(
   levels = c("Low", "Medium", "High")
 )
 
+sig_label_treeNA <- "Fire intensity (p<0.0001)\nYears since fire (p<0.001)"
+
 predtreeplot_NA <- ggplot(tree_pred_NA,
                           aes(x = Years_since_fire,
                               y = fit,
@@ -656,6 +679,15 @@ predtreeplot_NA <- ggplot(tree_pred_NA,
     x = "Years since fire",
     y = "Predicted cover",
     color = "Fire intensity"
+  ) +
+  geom_text_npc(
+    data = data.frame(
+      label = sig_label_treeNA),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3,
+    inherit.aes = FALSE
   ) +
   scale_x_continuous(limits = c(1,10), n.breaks = 6) +
   theme_bw() +
@@ -678,7 +710,8 @@ predtreeplot_NA
 
 tree_EU <- summed_df %>%
   filter(PlantGroup == "tree") %>%
-  filter(Continent == "Eurasia")
+  filter(Continent == "Eurasia") |> 
+  filter(!is.na(log_cov))
 
 ggplot(tree_EU, aes(x = Years_since_fire, y = Total_cov)) +
   geom_smooth(aes(color = Fire_Int_Groups)) +
@@ -689,21 +722,16 @@ ggplot(tree_EU, aes(x = Years_since_fire, y = Total_cov)) +
 tree_EU <- tree_EU %>%
   filter(Years_since_fire >= 1, Years_since_fire <= 5)
 
-tree_EU <- tree_EU %>%
-  filter(!Fire_Int_Groups %in% "Low") |> 
-  droplevels()
-
-tree_mod_EU <- glmmTMB(log(Total_cov) ~
-                         Years_since_fire *
+tree_mod_EU <- glmmTMB(log_cov ~
+                         Years_since_fire +
                          Fire_Int_Groups +
                          (1 | StudyID),
                        data = tree_EU)   
 
-tree_mod_EU2 <- glmmTMB(log(Total_cov) ~
-                          Years_since_fire *
+tree_mod_EU2 <- glmmTMB(log_cov ~
+                          Years_since_fire +
                           Fire_Int_Groups +
                           (1 | StudyID),
-                        dispformula = ~ Fire_Int_Groups,
                         data = tree_EU)   
 
 AIC_vals <- AIC(tree_mod_EU, tree_mod_EU2)
@@ -743,8 +771,10 @@ tree_pred_EU <- emmeans(
 
 tree_pred_EU$Fire_Int_Groups <- factor(
   tree_pred_EU$Fire_Int_Groups,
-  levels = c("Medium", "High")
+  levels = c("Low", "Medium", "High")
 )
+
+sig_label_treeEU <- "Fire intensity (p<0.001)\nYears since fire (p=0.03)"
 
 predtreeplot_EU <- ggplot(tree_pred_EU,
                           aes(x = Years_since_fire,
@@ -758,10 +788,19 @@ predtreeplot_EU <- ggplot(tree_pred_EU,
     y = "Predicted cover",
     color = "Fire intensity"
   ) +
+  geom_text_npc(
+    data = data.frame(
+      label = sig_label_treeEU),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 3,
+    inherit.aes = FALSE
+  ) +
   scale_x_continuous(limits = c(1,5), n.breaks = 6) +
   theme_bw() +
-  scale_color_manual(values = c("#E69F00", "#D55E00")) + 
-  scale_fill_manual(values = c("#E69F00", "#D55E00")) + 
+  scale_color_manual(values = c("#56B4E9", "#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9", "#E69F00", "#D55E00")) + 
   ggtitle("Trees Europe")+
   theme(legend.position="none",
         legend.text=element_text(size=16),
@@ -783,36 +822,33 @@ predtreeplot_EU
 #Keep only shrubs from North America
 shrub_df <- summed_df %>%
   filter(PlantGroup == "shrub") %>%
-  filter(Continent == "North_America")
-
-#Few datapoints from medium - keep high and low intensity
-shrub_df <- shrub_df %>%
-  filter(!Fire_Int_Groups %in% "Medium") |> 
-  droplevels()
+  filter(Continent == "North_America") |> 
+  filter(!is.na(log_cov))
 
 ggplot(shrub_df, aes(x = Years_since_fire, y = Total_cov)) +
   geom_smooth(aes(color = Fire_Int_Groups)) +
   geom_jitter(aes(color = Fire_Int_Groups)) +
   scale_y_continuous(limits = c(0,10))
 
-shrub_mod <- glmmTMB(log(Total_cov) ~
-                       ns(Years_since_fire, 2) * Fire_Int_Groups +
+shrub_mod <- glmmTMB(log_cov ~
+                       Years_since_fire * Fire_Int_Groups +
                        (1 | StudyID),
                      data = shrub_df)  
 
-shrub_mod2 <- glmmTMB(log(Total_cov) ~
-                        Years_since_fire * Fire_Int_Groups +
+shrub_mod2 <- glmmTMB(log_cov ~
+                        Years_since_fire + Fire_Int_Groups +
                         (1 | StudyID),
-                      data = shrub_df)    
+                      data = shrub_df,
+                      REML = TRUE)    
 
 AIC_vals <- AIC(shrub_mod, shrub_mod2)
 AIC_vals$delta <- AIC_vals$AIC - min(AIC_vals$AIC)
 AIC_vals
 
 summary(shrub_mod)
-Anova(shrub_mod2, type = 'III')
+Anova(shrub_mod, type = 'III')
 
-res <- simulateResiduals(shrub_mod2)
+res <- simulateResiduals(shrub_mod)
 plot(res)
 
 testDispersion(res)
@@ -840,6 +876,8 @@ shrub_pred <- emmeans(
     upper = exp(asymp.UCL)
   )
 
+sig_label_shrub <- "Years since fire * \n Fire Intensity (p<0.0001)"
+
 predshrubplot <- ggplot(shrub_pred,
                         aes(x = Years_since_fire,
                             y = fit,
@@ -847,14 +885,22 @@ predshrubplot <- ggplot(shrub_pred,
   geom_ribbon(aes(ymin = lower, ymax = upper, fill = Fire_Int_Groups),
               alpha = 0.2, color = NA, show.legend = FALSE) +
   geom_line(linewidth = 1.2) +
+  geom_text_npc(
+    data = data.frame(label = sig_label_shrub),
+    aes(npcx = 0.02, npcy = 0.98, label = label),
+    hjust = 0,
+    vjust = 1,
+    size = 4,
+    inherit.aes = FALSE
+  ) +
   labs(
     x = "Years since fire",
     y = "Predicted cover"
   ) +
   scale_x_continuous(limits = c(1,10), n.breaks = 6) +
   scale_y_continuous(limits = c(0,100), n.breaks = 5) +
-  scale_color_manual(values = c("#E69F00", "#D55E00")) + 
-  scale_fill_manual(values = c("#E69F00", "#D55E00")) + 
+  scale_color_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
+  scale_fill_manual(values = c("#56B4E9","#E69F00", "#D55E00")) + 
   theme_bw() +
   ggtitle("Shrubs North America")+
   theme(legend.position="none",
@@ -872,6 +918,7 @@ predshrubplot <- ggplot(shrub_pred,
 
 predshrubplot
 
+
 totalcoverplot <- ( (predtreeplot_NA|predtreeplot_EU|predshrubplot)/
                       (predherbplot|preddwarfplot)/(predgrassplot|predmossplot) ) + 
   plot_annotation(tag_levels = "A")
@@ -879,4 +926,4 @@ totalcoverplot <- ( (predtreeplot_NA|predtreeplot_EU|predshrubplot)/
 totalcoverplot
 
 ggsave(totalcoverplot, filename = "TotalCover_lmm_reduced.png", 
-       dpi = 450, height = 10.52, width =13)
+       dpi = 300, height = 10.52, width =13)
